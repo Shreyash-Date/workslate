@@ -1,0 +1,135 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: var(--border-strong);
+  border-radius: var(--radius-none);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 90ms ease;
+}
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Sizes */
+.sm {
+  padding: 0.45rem 0.85rem;
+  font-size: 0.875rem;
+}
+
+.md {
+  padding: 0.7rem 1.25rem;
+  font-size: 0.9375rem;
+}
+
+.icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  font-size: 1.375rem;
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+/* Primary: solid black with blue hard shadow (per UI Kit) */
+.primary {
+  background-color: var(--color-black);
+  color: var(--color-white);
+  box-shadow: var(--shadow-blue-md);
+}
+
+.primary:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-blue-lg);
+}
+
+.primary:active:not(:disabled) {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+
+.primary:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+/* Secondary: cream surface with black hard shadow */
+.secondary {
+  background-color: var(--color-surface-cream);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-black-md);
+}
+
+.secondary:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-black-lg);
+}
+
+.secondary:active:not(:disabled) {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+
+/* Yellow accent */
+.yellow {
+  background-color: var(--color-yellow);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-black-md);
+}
+
+.yellow:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-black-lg);
+}
+
+.yellow:active:not(:disabled) {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+
+/* Blue accent */
+.blue {
+  background-color: var(--color-blue);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-black-md);
+}
+
+.blue:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-black-lg);
+}
+
+.blue:active:not(:disabled) {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+
+/* Flat boxed control (nav tabs, auth Google action) */
+.flat {
+  background-color: var(--color-surface-cream);
+  color: var(--color-ink);
+  box-shadow: none;
+}
+
+.flat:hover:not(:disabled) {
+  background-color: var(--color-white);
+}
+
+.flat:active:not(:disabled) {
+  transform: translate(2px, 2px);
+}
+
+.active {
+  background-color: var(--color-yellow);
+  color: var(--color-ink);
+}

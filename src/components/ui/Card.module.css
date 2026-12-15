@@ -1,0 +1,56 @@
+.card {
+  border: var(--border-strong);
+  border-radius: var(--radius-none);
+  color: var(--color-ink);
+}
+
+/* Background colors */
+.white {
+  background-color: var(--color-white);
+}
+
+.cream {
+  background-color: var(--color-surface-cream);
+}
+
+.yellow {
+  background-color: var(--color-yellow);
+}
+
+.red {
+  background-color: var(--color-red);
+}
+
+.blue {
+  background-color: var(--color-blue);
+}
+
+.green {
+  background-color: var(--color-green);
+}
+
+/* Hard shadows */
+.shadow-none {
+  box-shadow: none;
+}
+
+.shadow-md {
+  box-shadow: var(--shadow-black-md);
+}
+
+.shadow-lg {
+  box-shadow: var(--shadow-black-lg);
+}
+
+/* Padding */
+.pad-sm {
+  padding: var(--space-4);
+}
+
+.pad-md {
+  padding: var(--space-5);
+}
+
+.pad-lg {
+  padding: var(--space-6);
+}

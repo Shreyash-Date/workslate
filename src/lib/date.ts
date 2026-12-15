@@ -1,0 +1,137 @@
+/** Local-timezone date and calendar grid helpers (avoids UTC day-shift bugs). */
+
+export function getLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function parseLocalDateKey(dateKey: string): Date {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(year, (month || 1) - 1, day || 1);
+}
+
+export function addDays(date: Date, amount: number): Date {
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + amount);
+  return next;
+}
+
+export function addMonths(date: Date, amount: number): Date {
+  const targetMonth = date.getMonth() + amount;
+  const firstOfTarget = new Date(date.getFullYear(), targetMonth, 1);
+  const lastDay = new Date(
+    firstOfTarget.getFullYear(),
+    firstOfTarget.getMonth() + 1,
+    0,
+  ).getDate();
+  return new Date(
+    firstOfTarget.getFullYear(),
+    firstOfTarget.getMonth(),
+    Math.min(date.getDate(), lastDay),
+  );
+}
+
+/** Monday-first start of week for the given local date. */
+export function getStartOfWeek(date: Date): Date {
+  const day = date.getDay(); // 0 = Sun, 1 = Mon, ...
+  const diff = day === 0 ? -6 : 1 - day;
+  return addDays(date, diff);
+}
+
+export function getWeekDays(date: Date): Date[] {
+  const start = getStartOfWeek(date);
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+}
+
+/** Returns 35 or 42 local Date cells for a Monday-first month grid. */
+export function getMonthGridDays(date: Date): Date[] {
+  const firstOfMonth = new Date(date.getFullYear(), date.getMonth(), 1);
+  const lastOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0);
+  const gridStart = getStartOfWeek(firstOfMonth);
+  const endDay = lastOfMonth.getDay();
+  const trailingDays = endDay === 0 ? 0 : 7 - endDay;
+  const gridEnd = addDays(lastOfMonth, trailingDays);
+
+  const days: Date[] = [];
+  let cursor = gridStart;
+  while (cursor <= gridEnd) {
+    days.push(cursor);
+    cursor = addDays(cursor, 1);
+  }
+  return days;
+}
+
+export function formatLocalWeekday(date: Date): string {
+  return new Intl.DateTimeFormat("en-US", { weekday: "long" })
+    .format(date)
+    .toUpperCase();
+}
+
+export function formatLocalLongDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
+
+export function formatDayHeaderBadge(date: Date): string {
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" })
+    .format(date)
+    .toUpperCase();
+  const datePart = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+  return `${weekday} · ${datePart}`;
+}
+
+export function formatWeekRangeLabel(weekDays: Date[]): string {
+  const first = weekDays[0];
+  const last = weekDays[weekDays.length - 1];
+  const sameMonth = first.getMonth() === last.getMonth();
+  const sameYear = first.getFullYear() === last.getFullYear();
+
+  const firstMonth = new Intl.DateTimeFormat("en-US", { month: "long" }).format(first);
+  const lastMonth = new Intl.DateTimeFormat("en-US", { month: "long" }).format(last);
+
+  if (sameMonth && sameYear) {
+    return `${firstMonth} ${first.getDate()} – ${last.getDate()}, ${first.getFullYear()}`;
+  }
+  if (sameYear) {
+    return `${firstMonth} ${first.getDate()} – ${lastMonth} ${last.getDate()}, ${last.getFullYear()}`;
+  }
+  return `${firstMonth} ${first.getDate()}, ${first.getFullYear()} – ${lastMonth} ${last.getDate()}, ${last.getFullYear()}`;
+}
+
+export function formatMonthYearLabel(date: Date): string {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+  }).format(date);
+}
+
+export function parseTimeToMinutes(time: string): number {
+  const [h, m] = time.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+export function formatMinutesDuration(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours === 0) return `${mins}m`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}m`;
+}
+
+export function formatTimeFromIso(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}

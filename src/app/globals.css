@@ -16,7 +16,7 @@
 
   /* Borders & Hard Shadows */
   --border-width: 2px;
-  --border-width-strong: 3px;
+  --border-width-strong: 4px;
   --border-color: #000000;
   --border-default: var(--border-width) solid var(--border-color);
   --border-strong: var(--border-width-strong) solid var(--border-color);

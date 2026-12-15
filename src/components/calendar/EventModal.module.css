@@ -1,0 +1,134 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.dialog {
+  width: 100%;
+  max-width: 28rem;
+  max-height: 92vh;
+  overflow-y: auto;
+  background-color: var(--color-white);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-lg);
+  padding: var(--space-5);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.title {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.closeBtn {
+  width: 2.25rem;
+  height: 2.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--color-surface-cream);
+  border: 3px solid var(--color-black);
+  font-size: 1.25rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.timeRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.colorFieldset {
+  border: none;
+}
+
+.colorLegend {
+  font-size: 0.875rem;
+  font-weight: 700;
+  margin-bottom: var(--space-2);
+}
+
+.colorOptions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.colorBtn {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 3px solid var(--color-black);
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.colorSelected {
+  box-shadow: var(--shadow-black-sm);
+  transform: translate(-1px, -1px);
+}
+
+.swatch-yellow {
+  background-color: var(--color-yellow);
+}
+.swatch-blue {
+  background-color: var(--color-blue);
+}
+.swatch-red {
+  background-color: var(--color-red);
+}
+.swatch-green {
+  background-color: var(--color-green);
+}
+.swatch-orange {
+  background-color: var(--color-orange);
+}
+
+.errorBanner {
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-red);
+  border: 3px solid var(--color-black);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+}
+
+.rightActions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.deleteBtn {
+  background-color: var(--color-red);
+}

@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button, Card, Input } from "@/components/ui";
 import { ROUTES } from "@/lib/routes";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   REQUIRED_SUPABASE_ENV_VARS,
   isSupabaseConfigured,
@@ -22,36 +24,23 @@ type AuthStatus =
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Reusable Log in / Sign up form with validation and honest provider status states. */
+/** Reusable Log in / Sign up form wired to Supabase Email + Google Identity Auth. */
 export function AuthForm({ mode }: AuthFormProps) {
   const isSignup = mode === "signup";
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const callbackError = searchParams.get("error");
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [status, setStatus] = useState<AuthStatus>({ kind: "idle" });
+  const [status, setStatus] = useState<AuthStatus>(() =>
+    callbackError ? { kind: "error", message: callbackError } : { kind: "idle" },
+  );
 
   const envList = REQUIRED_SUPABASE_ENV_VARS.join(" and ");
 
-  const runAuthCheck = (loadingMessage: string) => {
-    setStatus({ kind: "loading", message: loadingMessage });
-
-    window.setTimeout(() => {
-      if (!isSupabaseConfigured()) {
-        setStatus({
-          kind: "error",
-          message: `Supabase Auth is not configured yet (missing ${envList}). Local mode remains available on Today, Calendar, and Timer.`,
-        });
-        return;
-      }
-
-      setStatus({
-        kind: "error",
-        message: "Supabase Auth client is not wired yet.",
-      });
-    }, 250);
-  };
-
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
@@ -72,11 +61,114 @@ export function AuthForm({ mode }: AuthFormProps) {
       return;
     }
 
-    runAuthCheck(isSignup ? "Creating account..." : "Signing in...");
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      setStatus({
+        kind: "error",
+        message: `Supabase Auth is not configured yet (missing ${envList}). Local demo mode remains available on Today, Calendar, and Timer.`,
+      });
+      return;
+    }
+
+    setStatus({
+      kind: "loading",
+      message: isSignup ? "Creating your account..." : "Signing you in...",
+    });
+
+    try {
+      if (isSignup) {
+        const { data, error } = await supabase.auth.signUp({
+          email: trimmedEmail,
+          password,
+          options: {
+            data: { full_name: trimmedName },
+            emailRedirectTo: `${window.location.origin}/auth/callback?next=${ROUTES.today}`,
+          },
+        });
+
+        if (error) {
+          setStatus({ kind: "error", message: error.message });
+          return;
+        }
+
+        if (data.session) {
+          setStatus({
+            kind: "success",
+            message: "Account created. Redirecting to Today...",
+          });
+          router.push(ROUTES.today);
+          router.refresh();
+          return;
+        }
+
+        setStatus({
+          kind: "success",
+          message: `Account created. Check ${trimmedEmail} to confirm your email before logging in.`,
+        });
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: trimmedEmail,
+        password,
+      });
+
+      if (error) {
+        setStatus({ kind: "error", message: error.message });
+        return;
+      }
+
+      if (data.session) {
+        setStatus({
+          kind: "success",
+          message: "Signed in. Redirecting to Today...",
+        });
+        router.push(ROUTES.today);
+        router.refresh();
+      } else {
+        setStatus({
+          kind: "error",
+          message: "Unable to start a session. Please verify your account and try again.",
+        });
+      }
+    } catch {
+      setStatus({
+        kind: "error",
+        message: "Network error while contacting Supabase Auth. Please try again.",
+      });
+    }
   };
 
-  const handleGoogleContinue = () => {
-    runAuthCheck("Connecting to Google sign-in...");
+  const handleGoogleContinue = async () => {
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      setStatus({
+        kind: "error",
+        message: `Supabase Auth is not configured yet (missing ${envList}). Local demo mode remains available on Today, Calendar, and Timer.`,
+      });
+      return;
+    }
+
+    setStatus({ kind: "loading", message: "Redirecting to Google sign-in..." });
+
+    try {
+      // Account identity only; intentionally omits Google Calendar scopes.
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=${ROUTES.today}`,
+        },
+      });
+
+      if (error) {
+        setStatus({ kind: "error", message: error.message });
+      }
+    } catch {
+      setStatus({
+        kind: "error",
+        message: "Unable to start Google sign-in. Please try again.",
+      });
+    }
   };
 
   const isLoading = status.kind === "loading";
@@ -90,6 +182,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           type="button"
           variant="flat"
           fullWidth
+          disabled={isLoading}
           onClick={handleGoogleContinue}
           aria-busy={isLoading}
         >
@@ -135,7 +228,13 @@ export function AuthForm({ mode }: AuthFormProps) {
           placeholder={isSignup ? "Create a password" : "Enter password"}
         />
 
-        <Button type="submit" variant="primary" fullWidth aria-busy={isLoading}>
+        <Button
+          type="submit"
+          variant="primary"
+          fullWidth
+          disabled={isLoading}
+          aria-busy={isLoading}
+        >
           {isLoading
             ? isSignup
               ? "Creating account..."

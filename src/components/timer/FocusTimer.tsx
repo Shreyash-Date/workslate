@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Button, Card } from "@/components/ui";
 import {
   formatMinutesDuration,
@@ -9,6 +10,12 @@ import {
   getWeekDays,
 } from "@/lib/date";
 import { STORAGE_KEYS, createId } from "@/lib/storage";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  fetchUserFocusSessions,
+  insertUserFocusSession,
+  isAuthExpiredError,
+} from "@/lib/supabase/repositories";
 import type { FocusSession, TimerMode } from "@/lib/types";
 import { useIsMounted, useLocalStore } from "@/lib/useLocalStore";
 import styles from "./FocusTimer.module.css";
@@ -26,9 +33,18 @@ function formatCountdown(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-/** Interactive Focus/Break countdown timer with local session history and summaries. */
+interface SyncErrorState {
+  message: string;
+  retrySession?: FocusSession;
+}
+
+/** Interactive Focus/Break countdown timer backed by Supabase when signed in or localStorage in demo mode. */
 export function FocusTimer() {
   const mounted = useIsMounted();
+  const { user, status: authStatus, sessionEpoch, handleSessionExpired } = useAuth();
+  const isSignedIn = authStatus === "authenticated" && Boolean(user);
+  const currentSessionKey = user ? `${user.id}:${sessionEpoch}` : null;
+
   const [mode, setMode] = useState<TimerMode>("focus");
   const [focusMinutes, setFocusMinutes] = useState<number>(25);
   const [breakMinutes, setBreakMinutes] = useState<number>(5);
@@ -36,15 +52,111 @@ export function FocusTimer() {
   const [status, setStatus] = useState<"idle" | "running" | "paused">("idle");
   const [completionBanner, setCompletionBanner] = useState<string | null>(null);
 
-  const [sessions, setSessions] = useLocalStore<FocusSession[]>(
+  const [demoSessions, setDemoSessions] = useLocalStore<FocusSession[]>(
     STORAGE_KEYS.sessions,
     SERVER_FALLBACK_SESSIONS,
     EMPTY_CLIENT_SESSIONS,
   );
+  const [remoteSessions, setRemoteSessions] = useState<FocusSession[]>([]);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<SyncErrorState | null>(null);
   const [tickDate, setTickDate] = useState<Date | null>(null);
 
   const endTimestampRef = useRef<number | null>(null);
   const completedGuardRef = useRef(false);
+  const confirmedSessionsRef = useRef<FocusSession[]>([]);
+
+  // Roll Today / This Week summaries cleanly across local midnight.
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const current = new Date();
+      setTickDate((prev) => {
+        if (!prev || getLocalDateKey(prev) !== getLocalDateKey(current)) {
+          return current;
+        }
+        return prev;
+      });
+    }, 30_000);
+
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (!isSignedIn || !user || !currentSessionKey) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    fetchUserFocusSessions(supabase, user.id)
+      .then((rows) => {
+        if (cancelled) return;
+        confirmedSessionsRef.current = rows;
+        setRemoteSessions(rows);
+        setLoadedSessionKey(currentSessionKey);
+        setSyncError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLoadedSessionKey(currentSessionKey);
+        if (isAuthExpiredError(err as { code?: string; message?: string })) {
+          handleSessionExpired();
+        } else {
+          setSyncError({
+            message: "Could not load your focus session history from Supabase.",
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isSignedIn, user, currentSessionKey, handleSessionExpired]);
+
+  const persistFocusSession = useCallback(
+    (logged: FocusSession) => {
+      if (!isSignedIn || !user) return;
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase) return;
+
+      setRemoteSessions((prev) => [
+        logged,
+        ...prev.filter((s) => s.id !== logged.id),
+      ]);
+      setSyncError(null);
+      setCompletionBanner(
+        `Focus session complete — saving ${logged.durationMinutes} min...`,
+      );
+
+      void insertUserFocusSession(supabase, user.id, logged)
+        .then(() => {
+          confirmedSessionsRef.current = [
+            logged,
+            ...confirmedSessionsRef.current.filter((s) => s.id !== logged.id),
+          ];
+          setCompletionBanner(
+            `Focus session complete — logged ${logged.durationMinutes} min.`,
+          );
+        })
+        .catch((err) => {
+          setRemoteSessions(confirmedSessionsRef.current);
+          setCompletionBanner(null);
+          if (isAuthExpiredError(err as { code?: string; message?: string })) {
+            handleSessionExpired();
+          } else {
+            setSyncError({
+              message: `Focus session finished (${logged.durationMinutes} min), but could not save to Supabase.`,
+              retrySession: logged,
+            });
+          }
+        });
+    },
+    [isSignedIn, user, handleSessionExpired],
+  );
+
+  const isLoadingRemote =
+    authStatus === "loading" ||
+    Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
+  const sessions = isSignedIn ? remoteSessions : demoSessions;
 
   const referenceDate = tickDate ?? (mounted ? new Date() : null);
   const todayKey = referenceDate ? getLocalDateKey(referenceDate) : "";
@@ -72,15 +184,23 @@ export function FocusTimer() {
 
         if (mode === "focus") {
           const logged: FocusSession = {
-            id: createId("session"),
+            id:
+              isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
+                ? crypto.randomUUID()
+                : createId("session"),
             date: finishedDateKey,
             durationMinutes: focusMinutes,
             completedAt: finishedAt.toISOString(),
           };
-          setSessions((prev) => [logged, ...prev]);
-          setCompletionBanner(
-            `Focus session complete — logged ${focusMinutes} min.`,
-          );
+
+          if (isSignedIn && user) {
+            persistFocusSession(logged);
+          } else {
+            setDemoSessions((prev) => [logged, ...prev]);
+            setCompletionBanner(
+              `Focus session complete — logged ${focusMinutes} min.`,
+            );
+          }
         } else {
           setCompletionBanner("Break complete — ready for your next focus block.");
         }
@@ -90,7 +210,15 @@ export function FocusTimer() {
     tick();
     const interval = window.setInterval(tick, 250);
     return () => window.clearInterval(interval);
-  }, [status, mode, focusMinutes, setSessions]);
+  }, [
+    status,
+    mode,
+    focusMinutes,
+    isSignedIn,
+    user,
+    setDemoSessions,
+    persistFocusSession,
+  ]);
 
   const activeMinutes = mode === "focus" ? focusMinutes : breakMinutes;
   const availableLengths = mode === "focus" ? FOCUS_LENGTHS : BREAK_LENGTHS;
@@ -213,6 +341,34 @@ export function FocusTimer() {
         </span>
       </div>
 
+      {syncError ? (
+        <div role="alert" className={styles.errorBanner}>
+          <span>{syncError.message}</span>
+          <div className={styles.bannerActions}>
+            {syncError.retrySession ? (
+              <button
+                type="button"
+                onClick={() =>
+                  syncError.retrySession &&
+                  persistFocusSession(syncError.retrySession)
+                }
+                className={styles.retryErrorBtn}
+              >
+                Retry save
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              aria-label="Dismiss error"
+              className={styles.dismissErrorBtn}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <Card variant="white" shadow="lg" padding="lg" className={styles.timerCard}>
         <p className={styles.sessionHeading}>
           {mode === "focus" ? "FOCUS SESSION" : "BREAK SESSION"}
@@ -265,18 +421,19 @@ export function FocusTimer() {
         <Card variant="yellow" shadow="lg" padding="md">
           <p className={styles.statEyebrow}>TODAY</p>
           <p className={styles.statValue} suppressHydrationWarning>
-            {mounted ? formatMinutesDuration(todayMinutes) : "0m"}
+            {mounted && !isLoadingRemote ? formatMinutesDuration(todayMinutes) : "0m"}
           </p>
           <p className={styles.statMeta}>
-            {todaySessions.length}{" "}
-            {todaySessions.length === 1 ? "session" : "sessions"}
+            {isLoadingRemote
+              ? "Loading..."
+              : `${todaySessions.length} ${todaySessions.length === 1 ? "session" : "sessions"}`}
           </p>
         </Card>
 
         <Card variant="white" shadow="lg" padding="md">
           <p className={styles.statEyebrow}>THIS WEEK</p>
           <p className={styles.statValue} suppressHydrationWarning>
-            {mounted ? formatMinutesDuration(weekMinutes) : "0m"}
+            {mounted && !isLoadingRemote ? formatMinutesDuration(weekMinutes) : "0m"}
           </p>
           <div className={styles.weekDaysRow} aria-label="Weekly focus activity">
             {WEEKDAY_LETTERS.map((letter, idx) => {
@@ -310,7 +467,9 @@ export function FocusTimer() {
         </h2>
 
         <Card variant="white" shadow="none" padding="md">
-          {sessions.length === 0 ? (
+          {isLoadingRemote ? (
+            <p className={styles.emptyHistory}>Loading focus history...</p>
+          ) : sessions.length === 0 ? (
             <p className={styles.emptyHistory}>
               No completed focus sessions yet. Complete a Focus countdown to log
               your first session.

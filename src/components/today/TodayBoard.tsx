@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui";
 import { formatLocalLongDate, formatLocalWeekday, getLocalDateKey } from "@/lib/date";
 import {
@@ -9,6 +10,17 @@ import {
   createId,
   getInitialTasks,
 } from "@/lib/storage";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  deleteUserSubtask,
+  deleteUserTask,
+  insertUserSubtask,
+  insertUserTask,
+  isAuthExpiredError,
+  loadOrSeedUserTasks,
+  updateUserSubtask,
+  updateUserTask,
+} from "@/lib/supabase/repositories";
 import type { NoteColor, TodayTask } from "@/lib/types";
 import { useIsMounted, useLocalStore } from "@/lib/useLocalStore";
 import styles from "./TodayBoard.module.css";
@@ -23,19 +35,35 @@ const COLOR_LABELS: Record<NoteColor, string> = {
 
 const SERVER_FALLBACK_TASKS: TodayTask[] = getInitialTasks();
 
-/** Interactive Today sticky-note workspace with local-timezone date header. */
+interface PendingDebouncedWrite {
+  timerId: number;
+  taskId: string;
+  flush: () => Promise<void>;
+}
+
+/** Interactive Today sticky-note workspace backed by Supabase when signed in or localStorage in demo mode. */
 export function TodayBoard() {
   const mounted = useIsMounted();
-  const [tasks, setTasks] = useLocalStore<TodayTask[]>(
+  const { user, status: authStatus, sessionEpoch, handleSessionExpired } = useAuth();
+  const isSignedIn = authStatus === "authenticated" && Boolean(user);
+  const currentSessionKey = user ? `${user.id}:${sessionEpoch}` : null;
+
+  const [demoTasks, setDemoTasks] = useLocalStore<TodayTask[]>(
     STORAGE_KEYS.tasks,
     SERVER_FALLBACK_TASKS,
     getInitialTasks,
   );
+  const [remoteTasks, setRemoteTasks] = useState<TodayTask[]>([]);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [tickDate, setTickDate] = useState<Date | null>(null);
   const [newSubtaskDrafts, setNewSubtaskDrafts] = useState<Record<string, string>>({});
 
+  const pendingDebouncedRef = useRef<Map<string, PendingDebouncedWrite>>(new Map());
+  const taskWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const confirmedTasksRef = useRef<TodayTask[]>([]);
+
   useEffect(() => {
-    // Keep weekday and date accurate across local midnight while open.
     const interval = window.setInterval(() => {
       const current = new Date();
       setTickDate((prev) => {
@@ -49,46 +77,359 @@ export function TodayBoard() {
     return () => window.clearInterval(interval);
   }, []);
 
+  const refreshFromServer = useCallback(async () => {
+    if (!isSignedIn || !user || !currentSessionKey) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    try {
+      const rows = await loadOrSeedUserTasks(supabase, user.id);
+      confirmedTasksRef.current = rows;
+      setRemoteTasks(rows);
+      setLoadedSessionKey(currentSessionKey);
+      setSyncError(null);
+    } catch (err: unknown) {
+      setLoadedSessionKey(currentSessionKey);
+      if (isAuthExpiredError(err as { code?: string; message?: string })) {
+        handleSessionExpired();
+      } else {
+        setSyncError("Could not load your tasks from Supabase. Please try again.");
+      }
+    }
+  }, [isSignedIn, user, currentSessionKey, handleSessionExpired]);
+
+  useEffect(() => {
+    if (!isSignedIn || !user || !currentSessionKey) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    loadOrSeedUserTasks(supabase, user.id)
+      .then((rows) => {
+        if (cancelled) return;
+        confirmedTasksRef.current = rows;
+        setRemoteTasks(rows);
+        setLoadedSessionKey(currentSessionKey);
+        setSyncError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLoadedSessionKey(currentSessionKey);
+        if (isAuthExpiredError(err as { code?: string; message?: string })) {
+          handleSessionExpired();
+        } else {
+          setSyncError("Could not load your tasks from Supabase. Please try again.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isSignedIn, user, currentSessionKey, handleSessionExpired]);
+
+  const flushDebouncedKey = useCallback((key: string) => {
+    const entry = pendingDebouncedRef.current.get(key);
+    if (!entry) return;
+    window.clearTimeout(entry.timerId);
+    pendingDebouncedRef.current.delete(key);
+    void entry.flush();
+  }, []);
+
+  const flushAllDebounced = useCallback(() => {
+    if (pendingDebouncedRef.current.size === 0) return;
+    const entries = Array.from(pendingDebouncedRef.current.values());
+    for (const entry of entries) {
+      window.clearTimeout(entry.timerId);
+    }
+    pendingDebouncedRef.current.clear();
+    for (const entry of entries) {
+      void entry.flush();
+    }
+  }, []);
+
+  const cancelDebouncedForTask = useCallback((taskId: string) => {
+    for (const [key, entry] of pendingDebouncedRef.current.entries()) {
+      if (entry.taskId === taskId) {
+        window.clearTimeout(entry.timerId);
+        pendingDebouncedRef.current.delete(key);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushAllDebounced();
+      }
+    };
+    const handlePageHide = () => {
+      flushAllDebounced();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+      flushAllDebounced();
+    };
+  }, [flushAllDebounced]);
+
+  const isLoadingRemote =
+    authStatus === "loading" ||
+    Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
+  const tasks = isSignedIn ? remoteTasks : demoTasks;
+  const setTasks = (updater: (prev: TodayTask[]) => TodayTask[]) => {
+    if (isSignedIn) {
+      setRemoteTasks(updater);
+    } else {
+      setDemoTasks(updater);
+    }
+  };
+
+  const handleSupabaseWriteFailure = (err: unknown, fallbackMessage: string) => {
+    setRemoteTasks(confirmedTasksRef.current);
+    if (isAuthExpiredError(err as { code?: string; message?: string })) {
+      handleSessionExpired();
+    } else {
+      setSyncError(`${fallbackMessage} Reverted to your last saved state.`);
+    }
+  };
+
+  /** Serializes remote mutations per taskId so subtasks never race ahead of task inserts. */
+  const enqueueTaskWrite = (
+    taskId: string,
+    operation: () => Promise<void>,
+    onSuccessSnapshot: () => TodayTask[],
+    errorMessage: string,
+  ) => {
+    const prev = taskWriteQueueRef.current.get(taskId) ?? Promise.resolve();
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        await operation();
+        confirmedTasksRef.current = onSuccessSnapshot();
+      })
+      .catch((err: unknown) => {
+        handleSupabaseWriteFailure(err, errorMessage);
+        throw err;
+      });
+
+    const tracked = next.catch(() => undefined);
+    taskWriteQueueRef.current.set(taskId, tracked);
+    void tracked.finally(() => {
+      if (taskWriteQueueRef.current.get(taskId) === tracked) {
+        taskWriteQueueRef.current.delete(taskId);
+      }
+    });
+  };
+
+  const scheduleDebounced = (
+    key: string,
+    taskId: string,
+    flush: () => Promise<void>,
+  ) => {
+    const prevEntry = pendingDebouncedRef.current.get(key);
+    if (prevEntry) window.clearTimeout(prevEntry.timerId);
+    const timerId = window.setTimeout(() => {
+      pendingDebouncedRef.current.delete(key);
+      void flush();
+    }, 350);
+    pendingDebouncedRef.current.set(key, { timerId, taskId, flush });
+  };
+
   const currentDate = tickDate ?? (mounted ? new Date() : null);
   const completedCount = tasks.filter((task) => task.completed).length;
 
   const handleAddTask = () => {
     const nextColor = NOTE_COLORS[tasks.length % NOTE_COLORS.length];
     const newTask: TodayTask = {
-      id: createId("task"),
+      id:
+        isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : createId("task"),
       title: "New study task",
       category: "GENERAL",
       color: nextColor,
       completed: false,
       subtasks: [],
     };
-    setTasks((prev) => [...prev, newTask]);
+    const nextOrder = tasks.length;
+    const optimisticSnapshot = [...tasks, newTask];
+    setTasks(() => optimisticSnapshot);
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          newTask.id,
+          () => insertUserTask(supabase, user.id, newTask, nextOrder),
+          () => [...confirmedTasksRef.current, newTask],
+          "Failed to save new task.",
+        );
+      }
+    }
   };
 
-  const updateTask = (taskId: string, updater: (task: TodayTask) => TodayTask) => {
+  const updateTaskLocal = (taskId: string, updater: (task: TodayTask) => TodayTask) => {
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updater(t) : t)));
   };
 
+  const handleTaskTitleChange = (taskId: string, title: string) => {
+    updateTaskLocal(taskId, (t) => ({ ...t, title }));
+    setSyncError(null);
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        scheduleDebounced(`task-title-${taskId}`, taskId, async () => {
+          enqueueTaskWrite(
+            taskId,
+            () => updateUserTask(supabase, user.id, taskId, { title }),
+            () =>
+              confirmedTasksRef.current.map((t) =>
+                t.id === taskId ? { ...t, title } : t,
+              ),
+            "Failed to save task title.",
+          );
+        });
+      }
+    }
+  };
+
+  const handleTaskCategoryChange = (taskId: string, rawCategory: string) => {
+    const category = rawCategory.toUpperCase();
+    updateTaskLocal(taskId, (t) => ({ ...t, category }));
+    setSyncError(null);
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        scheduleDebounced(`task-cat-${taskId}`, taskId, async () => {
+          enqueueTaskWrite(
+            taskId,
+            () => updateUserTask(supabase, user.id, taskId, { category }),
+            () =>
+              confirmedTasksRef.current.map((t) =>
+                t.id === taskId ? { ...t, category } : t,
+              ),
+            "Failed to save task category.",
+          );
+        });
+      }
+    }
+  };
+
+  const handleToggleTaskComplete = (task: TodayTask) => {
+    const nextCompleted = !task.completed;
+    updateTaskLocal(task.id, (t) => ({ ...t, completed: nextCompleted }));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          task.id,
+          () =>
+            updateUserTask(supabase, user.id, task.id, {
+              completed: nextCompleted,
+            }),
+          () =>
+            confirmedTasksRef.current.map((t) =>
+              t.id === task.id ? { ...t, completed: nextCompleted } : t,
+            ),
+          "Failed to update task status.",
+        );
+      }
+    }
+  };
+
   const handleDeleteTask = (taskId: string) => {
+    cancelDebouncedForTask(taskId);
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          taskId,
+          () => deleteUserTask(supabase, user.id, taskId),
+          () => confirmedTasksRef.current.filter((t) => t.id !== taskId),
+          "Failed to delete task.",
+        );
+      }
+    }
   };
 
-  const handleCycleColor = (taskId: string) => {
-    updateTask(taskId, (task) => {
-      const idx = NOTE_COLORS.indexOf(task.color);
-      const nextColor = NOTE_COLORS[(idx + 1) % NOTE_COLORS.length];
-      return { ...task, color: nextColor };
-    });
+  const handleCycleColor = (task: TodayTask) => {
+    const idx = NOTE_COLORS.indexOf(task.color);
+    const nextColor = NOTE_COLORS[(idx + 1) % NOTE_COLORS.length];
+    updateTaskLocal(task.id, (t) => ({ ...t, color: nextColor }));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          task.id,
+          () => updateUserTask(supabase, user.id, task.id, { color: nextColor }),
+          () =>
+            confirmedTasksRef.current.map((t) =>
+              t.id === task.id ? { ...t, color: nextColor } : t,
+            ),
+          "Failed to update note color.",
+        );
+      }
+    }
   };
 
-  const handleToggleSubtask = (taskId: string, subtaskId: string) => {
-    updateTask(taskId, (task) => {
-      const subtasks = task.subtasks.map((sub) =>
-        sub.id === subtaskId ? { ...sub, completed: !sub.completed } : sub,
-      );
-      const allDone = subtasks.length > 0 && subtasks.every((s) => s.completed);
-      return { ...task, subtasks, completed: allDone };
-    });
+  const handleToggleSubtask = (task: TodayTask, subtaskId: string) => {
+    const targetSub = task.subtasks.find((s) => s.id === subtaskId);
+    if (!targetSub) return;
+
+    const nextSubCompleted = !targetSub.completed;
+    const nextSubtasks = task.subtasks.map((sub) =>
+      sub.id === subtaskId ? { ...sub, completed: nextSubCompleted } : sub,
+    );
+    const allDone =
+      nextSubtasks.length > 0 && nextSubtasks.every((s) => s.completed);
+
+    updateTaskLocal(task.id, (t) => ({
+      ...t,
+      subtasks: nextSubtasks,
+      completed: allDone,
+    }));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          task.id,
+          async () => {
+            await updateUserSubtask(supabase, user.id, subtaskId, {
+              completed: nextSubCompleted,
+            });
+            if (allDone !== task.completed) {
+              await updateUserTask(supabase, user.id, task.id, {
+                completed: allDone,
+              });
+            }
+          },
+          () =>
+            confirmedTasksRef.current.map((t) => {
+              if (t.id !== task.id) return t;
+              const subs = t.subtasks.map((s) =>
+                s.id === subtaskId ? { ...s, completed: nextSubCompleted } : s,
+              );
+              const done = subs.length > 0 && subs.every((s) => s.completed);
+              return { ...t, subtasks: subs, completed: done };
+            }),
+          "Failed to update subtask.",
+        );
+      }
+    }
   };
 
   const handleSubtaskTitleChange = (
@@ -96,37 +437,132 @@ export function TodayBoard() {
     subtaskId: string,
     title: string,
   ) => {
-    updateTask(taskId, (task) => ({
+    updateTaskLocal(taskId, (task) => ({
       ...task,
       subtasks: task.subtasks.map((sub) =>
         sub.id === subtaskId ? { ...sub, title } : sub,
       ),
     }));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        scheduleDebounced(`sub-title-${subtaskId}`, taskId, async () => {
+          enqueueTaskWrite(
+            taskId,
+            () => updateUserSubtask(supabase, user.id, subtaskId, { title }),
+            () =>
+              confirmedTasksRef.current.map((t) =>
+                t.id === taskId
+                  ? {
+                      ...t,
+                      subtasks: t.subtasks.map((s) =>
+                        s.id === subtaskId ? { ...s, title } : s,
+                      ),
+                    }
+                  : t,
+              ),
+            "Failed to save subtask title.",
+          );
+        });
+      }
+    }
   };
 
-  const handleRemoveSubtask = (taskId: string, subtaskId: string) => {
-    updateTask(taskId, (task) => {
-      const subtasks = task.subtasks.filter((sub) => sub.id !== subtaskId);
-      const completed =
-        subtasks.length > 0 ? subtasks.every((s) => s.completed) : task.completed;
-      return { ...task, subtasks, completed };
-    });
+  const handleRemoveSubtask = (task: TodayTask, subtaskId: string) => {
+    flushDebouncedKey(`sub-title-${subtaskId}`);
+    pendingDebouncedRef.current.delete(`sub-title-${subtaskId}`);
+
+    const nextSubtasks = task.subtasks.filter((sub) => sub.id !== subtaskId);
+    const nextCompleted =
+      nextSubtasks.length > 0
+        ? nextSubtasks.every((s) => s.completed)
+        : task.completed;
+
+    updateTaskLocal(task.id, (t) => ({
+      ...t,
+      subtasks: nextSubtasks,
+      completed: nextCompleted,
+    }));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          task.id,
+          async () => {
+            await deleteUserSubtask(supabase, user.id, subtaskId);
+            if (nextCompleted !== task.completed) {
+              await updateUserTask(supabase, user.id, task.id, {
+                completed: nextCompleted,
+              });
+            }
+          },
+          () =>
+            confirmedTasksRef.current.map((t) => {
+              if (t.id !== task.id) return t;
+              const subs = t.subtasks.filter((s) => s.id !== subtaskId);
+              const done =
+                subs.length > 0 ? subs.every((s) => s.completed) : t.completed;
+              return { ...t, subtasks: subs, completed: done };
+            }),
+          "Failed to remove subtask.",
+        );
+      }
+    }
   };
 
-  const handleAddSubtask = (taskId: string) => {
-    const draft = (newSubtaskDrafts[taskId] ?? "").trim();
+  const handleAddSubtask = (task: TodayTask) => {
+    const draft = (newSubtaskDrafts[task.id] ?? "").trim();
     if (!draft) return;
 
-    updateTask(taskId, (task) => ({
-      ...task,
+    const newSub = {
+      id:
+        isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : createId("sub"),
+      title: draft,
       completed: false,
-      subtasks: [
-        ...task.subtasks,
-        { id: createId("sub"), title: draft, completed: false },
-      ],
-    }));
+    };
+    const nextOrder = task.subtasks.length;
 
-    setNewSubtaskDrafts((prev) => ({ ...prev, [taskId]: "" }));
+    updateTaskLocal(task.id, (t) => ({
+      ...t,
+      completed: false,
+      subtasks: [...t.subtasks, newSub],
+    }));
+    setNewSubtaskDrafts((prev) => ({ ...prev, [task.id]: "" }));
+    setSyncError(null);
+
+    if (isSignedIn && user) {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        enqueueTaskWrite(
+          task.id,
+          async () => {
+            await insertUserSubtask(supabase, user.id, task.id, newSub, nextOrder);
+            if (task.completed) {
+              await updateUserTask(supabase, user.id, task.id, {
+                completed: false,
+              });
+            }
+          },
+          () =>
+            confirmedTasksRef.current.map((t) =>
+              t.id === task.id
+                ? {
+                    ...t,
+                    completed: false,
+                    subtasks: [...t.subtasks, newSub],
+                  }
+                : t,
+            ),
+          "Failed to save new subtask.",
+        );
+      }
+    }
   };
 
   const weekdayLabel = currentDate ? formatLocalWeekday(currentDate) : "TODAY";
@@ -141,8 +577,9 @@ export function TodayBoard() {
             {dateLabel}
           </h1>
           <p className={styles.summary}>
-            {tasks.length} {tasks.length === 1 ? "task" : "tasks"} · {completedCount}{" "}
-            complete
+            {isLoadingRemote
+              ? "Loading tasks..."
+              : `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} · ${completedCount} complete`}
           </p>
         </div>
 
@@ -159,6 +596,29 @@ export function TodayBoard() {
         </div>
       </header>
 
+      {syncError ? (
+        <div role="alert" className={styles.errorBanner}>
+          <span>{syncError}</span>
+          <div className={styles.bannerActions}>
+            <button
+              type="button"
+              onClick={() => void refreshFromServer()}
+              className={styles.reloadErrorBtn}
+            >
+              Reload
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              aria-label="Dismiss error"
+              className={styles.dismissErrorBtn}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className={styles.workspace}>
         <div className={styles.desktopAddColumn}>
           <Button
@@ -173,7 +633,11 @@ export function TodayBoard() {
         </div>
 
         <div className={styles.notesGrid}>
-          {tasks.length === 0 ? (
+          {isLoadingRemote ? (
+            <div className={styles.emptyState}>
+              <p className={styles.emptyTitle}>Loading your tasks...</p>
+            </div>
+          ) : tasks.length === 0 ? (
             <div className={styles.emptyState}>
               <p className={styles.emptyTitle}>No tasks on your slate.</p>
               <p className={styles.emptyHint}>
@@ -205,9 +669,8 @@ export function TodayBoard() {
                     <input
                       type="text"
                       value={task.title}
-                      onChange={(e) =>
-                        updateTask(task.id, (t) => ({ ...t, title: e.target.value }))
-                      }
+                      onChange={(e) => handleTaskTitleChange(task.id, e.target.value)}
+                      onBlur={() => flushDebouncedKey(`task-title-${task.id}`)}
                       aria-label="Task title"
                       placeholder="Task title"
                       className={`${styles.titleInput} ${task.completed ? styles.titleCompleted : ""}`}
@@ -216,7 +679,7 @@ export function TodayBoard() {
                     <div className={styles.cardControls}>
                       <button
                         type="button"
-                        onClick={() => handleCycleColor(task.id)}
+                        onClick={() => handleCycleColor(task)}
                         className={styles.iconAction}
                         aria-label={`Change note color (currently ${COLOR_LABELS[task.color]})`}
                         title={`Color: ${COLOR_LABELS[task.color]}`}
@@ -244,11 +707,9 @@ export function TodayBoard() {
                       type="text"
                       value={task.category}
                       onChange={(e) =>
-                        updateTask(task.id, (t) => ({
-                          ...t,
-                          category: e.target.value.toUpperCase(),
-                        }))
+                        handleTaskCategoryChange(task.id, e.target.value)
                       }
+                      onBlur={() => flushDebouncedKey(`task-cat-${task.id}`)}
                       aria-label="Task category"
                       placeholder="CATEGORY"
                       className={styles.categoryInput}
@@ -256,12 +717,7 @@ export function TodayBoard() {
 
                     <button
                       type="button"
-                      onClick={() =>
-                        updateTask(task.id, (t) => ({
-                          ...t,
-                          completed: !t.completed,
-                        }))
-                      }
+                      onClick={() => handleToggleTaskComplete(task)}
                       aria-pressed={task.completed}
                       aria-label={
                         task.completed
@@ -282,7 +738,7 @@ export function TodayBoard() {
                           role="checkbox"
                           aria-checked={sub.completed}
                           aria-label={`Toggle subtask ${sub.title || "untitled"}`}
-                          onClick={() => handleToggleSubtask(task.id, sub.id)}
+                          onClick={() => handleToggleSubtask(task, sub.id)}
                           className={`${styles.checkbox} ${sub.completed ? styles.checkboxChecked : ""}`}
                         >
                           {sub.completed ? (
@@ -298,6 +754,7 @@ export function TodayBoard() {
                           onChange={(e) =>
                             handleSubtaskTitleChange(task.id, sub.id, e.target.value)
                           }
+                          onBlur={() => flushDebouncedKey(`sub-title-${sub.id}`)}
                           aria-label="Subtask title"
                           placeholder="Subtask"
                           className={`${styles.subtaskInput} ${sub.completed ? styles.subtaskDone : ""}`}
@@ -305,7 +762,7 @@ export function TodayBoard() {
 
                         <button
                           type="button"
-                          onClick={() => handleRemoveSubtask(task.id, sub.id)}
+                          onClick={() => handleRemoveSubtask(task, sub.id)}
                           aria-label={`Remove subtask ${sub.title || "untitled"}`}
                           className={styles.removeSubtaskBtn}
                           title="Remove subtask"
@@ -320,7 +777,7 @@ export function TodayBoard() {
                     className={styles.addSubtaskForm}
                     onSubmit={(e) => {
                       e.preventDefault();
-                      handleAddSubtask(task.id);
+                      handleAddSubtask(task);
                     }}
                   >
                     <input

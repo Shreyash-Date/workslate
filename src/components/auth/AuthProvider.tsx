@@ -1,0 +1,192 @@
+"use client";
+
+import type { User } from "@supabase/supabase-js";
+import { useRouter } from "next/navigation";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ROUTES } from "@/lib/routes";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
+
+export type AuthStatus =
+  | "loading"
+  | "authenticated"
+  | "unauthenticated"
+  | "unconfigured";
+
+interface AuthContextValue {
+  user: User | null;
+  displayName: string | null;
+  status: AuthStatus;
+  sessionEpoch: number;
+  authError: string | null;
+  signOut: () => Promise<void>;
+  clearAuthError: () => void;
+  handleSessionExpired: () => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function deriveDisplayName(user: User | null): string | null {
+  if (!user) return null;
+  const metaName =
+    (typeof user.user_metadata?.full_name === "string" &&
+      user.user_metadata.full_name.trim()) ||
+    (typeof user.user_metadata?.name === "string" &&
+      user.user_metadata.name.trim());
+  if (metaName) return metaName;
+  if (user.email) return user.email.split("@")[0] || user.email;
+  return "Account";
+}
+
+/** Provides reactive Supabase auth state across navigation and feature workspaces. */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
+  const [status, setStatus] = useState<AuthStatus>(() =>
+    isSupabaseConfigured() ? "loading" : "unconfigured",
+  );
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const wasAuthenticatedRef = useRef(false);
+  const manualSignOutRef = useRef(false);
+
+  useEffect(() => {
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+
+    supabase.auth
+      .getUser()
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) {
+          wasAuthenticatedRef.current = false;
+          setUser(null);
+          setStatus("unauthenticated");
+          return;
+        }
+        const nextUser = data.user ?? null;
+        wasAuthenticatedRef.current = Boolean(nextUser);
+        setUser(nextUser);
+        setStatus(nextUser ? "authenticated" : "unauthenticated");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        wasAuthenticatedRef.current = false;
+        setUser(null);
+        setStatus("unauthenticated");
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+
+      if (event === "SIGNED_OUT") {
+        const unexpected =
+          wasAuthenticatedRef.current && !manualSignOutRef.current;
+        wasAuthenticatedRef.current = false;
+        manualSignOutRef.current = false;
+        setUser(null);
+        setStatus("unauthenticated");
+        setSessionEpoch((n) => n + 1);
+        if (unexpected) {
+          setAuthError("Your session expired. Please log in again to sync changes.");
+        }
+        return;
+      }
+
+      if (session?.user) {
+        wasAuthenticatedRef.current = true;
+        setUser(session.user);
+        setStatus("authenticated");
+        setAuthError(null);
+        if (event === "SIGNED_IN") {
+          setSessionEpoch((n) => n + 1);
+        }
+      } else {
+        wasAuthenticatedRef.current = false;
+        setUser(null);
+        setStatus("unauthenticated");
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const signOut = useCallback(async () => {
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    manualSignOutRef.current = true;
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        manualSignOutRef.current = false;
+        setAuthError(error.message);
+        return;
+      }
+
+      wasAuthenticatedRef.current = false;
+      setUser(null);
+      setStatus("unauthenticated");
+      setSessionEpoch((n) => n + 1);
+      setAuthError(null);
+      router.push(ROUTES.today);
+      router.refresh();
+    } catch {
+      manualSignOutRef.current = false;
+      setAuthError("Unable to log out right now. Please try again.");
+    }
+  }, [router]);
+
+  const handleSessionExpired = useCallback(() => {
+    wasAuthenticatedRef.current = false;
+    setUser(null);
+    setStatus(isSupabaseConfigured() ? "unauthenticated" : "unconfigured");
+    setSessionEpoch((n) => n + 1);
+    setAuthError("Your session expired. Please log in again to sync changes.");
+  }, []);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        displayName: deriveDisplayName(user),
+        status,
+        sessionEpoch,
+        authError,
+        signOut,
+        clearAuthError,
+        handleSessionExpired,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used inside AuthProvider");
+  }
+  return ctx;
+}

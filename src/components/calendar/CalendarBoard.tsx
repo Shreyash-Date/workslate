@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui";
 import {
   HOUR_ROW_HEIGHT_PX,
@@ -23,6 +24,13 @@ import {
   createId,
   getInitialEvents,
 } from "@/lib/storage";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  deleteUserEvent,
+  fetchUserEvents,
+  isAuthExpiredError,
+  upsertUserEvent,
+} from "@/lib/supabase/repositories";
 import type { CalendarEvent, CalendarView } from "@/lib/types";
 import { useIsMounted, useLocalStore } from "@/lib/useLocalStore";
 import { EventModal, eventToDraft, type EventDraft } from "./EventModal";
@@ -53,24 +61,98 @@ function buildDefaultDraft(dateKey: string, startHour = 9): EventDraft {
   };
 }
 
-/** Interactive Day, Week, and Month calendar with hourly slots and event CRUD. */
+interface SyncErrorState {
+  message: string;
+  retry?: () => void;
+}
+
+/** Interactive Day, Week, and Month calendar backed by Supabase when signed in or localStorage in demo mode. */
 export function CalendarBoard() {
   const mounted = useIsMounted();
+  const { user, status: authStatus, sessionEpoch, handleSessionExpired } = useAuth();
+  const isSignedIn = authStatus === "authenticated" && Boolean(user);
+  const currentSessionKey = user ? `${user.id}:${sessionEpoch}` : null;
+
   const [view, setView] = useState<CalendarView>("week");
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-  const [events, setEvents] = useLocalStore<CalendarEvent[]>(
+  const [tickDate, setTickDate] = useState<Date | null>(null);
+  const [demoEvents, setDemoEvents] = useLocalStore<CalendarEvent[]>(
     STORAGE_KEYS.events,
     SERVER_FALLBACK_EVENTS,
     getInitialEvents,
   );
+  const [remoteEvents, setRemoteEvents] = useState<CalendarEvent[]>([]);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<SyncErrorState | null>(null);
+
+  const confirmedEventsRef = useRef<CalendarEvent[]>([]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalDraft, setModalDraft] = useState<EventDraft>(() =>
     buildDefaultDraft("2026-01-01"),
   );
 
-  const focusDate = selectedDate ?? (mounted ? new Date() : SERVER_FALLBACK_DATE);
-  const todayKey = mounted ? getLocalDateKey() : "";
+  // Keep Today highlight and default view aligned when crossing local midnight.
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const current = new Date();
+      setTickDate((prev) => {
+        if (!prev || getLocalDateKey(prev) !== getLocalDateKey(current)) {
+          return current;
+        }
+        return prev;
+      });
+    }, 30_000);
+
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (!isSignedIn || !user || !currentSessionKey) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    fetchUserEvents(supabase, user.id)
+      .then((rows) => {
+        if (cancelled) return;
+        confirmedEventsRef.current = rows;
+        setRemoteEvents(rows);
+        setLoadedSessionKey(currentSessionKey);
+        setSyncError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLoadedSessionKey(currentSessionKey);
+        if (isAuthExpiredError(err as { code?: string; message?: string })) {
+          handleSessionExpired();
+        } else {
+          setSyncError({
+            message: "Could not load your calendar events from Supabase.",
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isSignedIn, user, currentSessionKey, handleSessionExpired]);
+
+  const isLoadingRemote =
+    authStatus === "loading" ||
+    Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
+  const events = isSignedIn ? remoteEvents : demoEvents;
+  const setEvents = (updater: (prev: CalendarEvent[]) => CalendarEvent[]) => {
+    if (isSignedIn) {
+      setRemoteEvents(updater);
+    } else {
+      setDemoEvents(updater);
+    }
+  };
+
+  const currentNow = tickDate ?? (mounted ? new Date() : SERVER_FALLBACK_DATE);
+  const focusDate = selectedDate ?? currentNow;
+  const todayKey = mounted ? getLocalDateKey(currentNow) : "";
 
   const weekDays = getWeekDays(focusDate);
   const monthDays = getMonthGridDays(focusDate);
@@ -102,41 +184,108 @@ export function CalendarBoard() {
     setModalOpen(true);
   };
 
+  const persistRemoteEvent = (savedEvent: CalendarEvent, isEdit: boolean) => {
+    if (!isSignedIn || !user) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    const applyOptimistic = (list: CalendarEvent[]) =>
+      isEdit
+        ? list.map((evt) => (evt.id === savedEvent.id ? savedEvent : evt))
+        : [...list, savedEvent];
+
+    setRemoteEvents(applyOptimistic);
+    setSyncError(null);
+
+    void upsertUserEvent(supabase, user.id, savedEvent)
+      .then(() => {
+        confirmedEventsRef.current = applyOptimistic(confirmedEventsRef.current);
+      })
+      .catch((err) => {
+        setRemoteEvents(confirmedEventsRef.current);
+        if (isAuthExpiredError(err as { code?: string; message?: string })) {
+          handleSessionExpired();
+        } else {
+          setSyncError({
+            message:
+              "Could not save calendar event to Supabase. Changes were reverted.",
+            retry: () => persistRemoteEvent(savedEvent, isEdit),
+          });
+        }
+      });
+  };
+
   const handleSaveEvent = (draft: EventDraft) => {
-    if (draft.id) {
+    const isEdit = Boolean(draft.id);
+    const eventId =
+      draft.id ??
+      (isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : createId("evt"));
+
+    const savedEvent: CalendarEvent = {
+      id: eventId,
+      title: draft.title,
+      date: draft.date,
+      startTime: draft.startTime,
+      endTime: draft.endTime,
+      category: draft.category,
+      color: draft.color,
+    };
+
+    setModalOpen(false);
+
+    if (isSignedIn && user) {
+      persistRemoteEvent(savedEvent, isEdit);
+      return;
+    }
+
+    if (isEdit) {
       setEvents((prev) =>
-        prev.map((evt) =>
-          evt.id === draft.id
-            ? {
-                id: evt.id,
-                title: draft.title,
-                date: draft.date,
-                startTime: draft.startTime,
-                endTime: draft.endTime,
-                category: draft.category,
-                color: draft.color,
-              }
-            : evt,
-        ),
+        prev.map((evt) => (evt.id === draft.id ? savedEvent : evt)),
       );
     } else {
-      const created: CalendarEvent = {
-        id: createId("evt"),
-        title: draft.title,
-        date: draft.date,
-        startTime: draft.startTime,
-        endTime: draft.endTime,
-        category: draft.category,
-        color: draft.color,
-      };
-      setEvents((prev) => [...prev, created]);
+      setEvents((prev) => [...prev, savedEvent]);
     }
-    setModalOpen(false);
+    setSyncError(null);
+  };
+
+  const persistRemoteDelete = (eventId: string) => {
+    if (!isSignedIn || !user) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    setRemoteEvents((prev) => prev.filter((evt) => evt.id !== eventId));
+    setSyncError(null);
+
+    void deleteUserEvent(supabase, user.id, eventId)
+      .then(() => {
+        confirmedEventsRef.current = confirmedEventsRef.current.filter(
+          (evt) => evt.id !== eventId,
+        );
+      })
+      .catch((err) => {
+        setRemoteEvents(confirmedEventsRef.current);
+        if (isAuthExpiredError(err as { code?: string; message?: string })) {
+          handleSessionExpired();
+        } else {
+          setSyncError({
+            message:
+              "Could not delete calendar event from Supabase. Changes were reverted.",
+            retry: () => persistRemoteDelete(eventId),
+          });
+        }
+      });
   };
 
   const handleDeleteEvent = (eventId: string) => {
-    setEvents((prev) => prev.filter((evt) => evt.id !== eventId));
     setModalOpen(false);
+    if (isSignedIn && user) {
+      persistRemoteDelete(eventId);
+      return;
+    }
+    setEvents((prev) => prev.filter((evt) => evt.id !== eventId));
+    setSyncError(null);
   };
 
   const rangeLabel =
@@ -265,6 +414,37 @@ export function CalendarBoard() {
           + New event
         </Button>
       </div>
+
+      {isLoadingRemote ? (
+        <p role="status" className={styles.loadingBanner}>
+          Loading your calendar events...
+        </p>
+      ) : null}
+
+      {syncError ? (
+        <div role="alert" className={styles.errorBanner}>
+          <span>{syncError.message}</span>
+          <div className={styles.bannerActions}>
+            {syncError.retry ? (
+              <button
+                type="button"
+                onClick={syncError.retry}
+                className={styles.retryErrorBtn}
+              >
+                Retry
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              aria-label="Dismiss error"
+              className={styles.dismissErrorBtn}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {view === "day" && (
         <div className={styles.scheduleFrame}>

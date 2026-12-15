@@ -1,9 +1,15 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, Input } from "@/components/ui";
+import { Button, Input, SelectDropdown } from "@/components/ui";
+import {
+  formatMinutesDuration,
+  formatTime12h,
+  from12hParts,
+  parseTimeToMinutes,
+  to12hParts,
+} from "@/lib/date";
 import { NOTE_COLORS } from "@/lib/storage";
-import { parseTimeToMinutes } from "@/lib/date";
 import type { CalendarEvent, NoteColor } from "@/lib/types";
 import styles from "./EventModal.module.css";
 
@@ -32,7 +38,79 @@ const COLOR_NAMES: Record<NoteColor, string> = {
   orange: "Orange",
 };
 
-/** Accessible dialog for creating, editing, or deleting calendar events. */
+const HOURS_12 = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
+const MINUTE_STEPS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55] as const;
+
+interface TimeField12hProps {
+  label: string;
+  value24: string;
+  onChange24: (next24: string) => void;
+}
+
+function TimeField12h({ label, value24, onChange24 }: TimeField12hProps) {
+  const { hour12, minute, period } = to12hParts(value24);
+  const minuteOptions = MINUTE_STEPS.includes(
+    minute as (typeof MINUTE_STEPS)[number],
+  )
+    ? MINUTE_STEPS
+    : [...MINUTE_STEPS, minute].sort((a, b) => a - b);
+
+  const hourOptions = HOURS_12.map((h) => ({ value: h, label: String(h) }));
+  const minuteSelectOptions = minuteOptions.map((m) => ({
+    value: m,
+    label: String(m).padStart(2, "0"),
+  }));
+
+  return (
+    <fieldset className={styles.timeFieldset}>
+      <legend className={styles.timeLegend}>{label}</legend>
+      <div className={styles.timeControls}>
+        <SelectDropdown
+          ariaLabel={`${label} hour`}
+          value={hour12}
+          options={hourOptions}
+          onChange={(nextHour) =>
+            onChange24(from12hParts(nextHour, minute, period))
+          }
+          size="sm"
+        />
+
+        <span className={styles.timeColon} aria-hidden="true">
+          :
+        </span>
+
+        <SelectDropdown
+          ariaLabel={`${label} minute`}
+          value={minute}
+          options={minuteSelectOptions}
+          onChange={(nextMinute) =>
+            onChange24(from12hParts(hour12, nextMinute, period))
+          }
+          size="sm"
+        />
+
+        <div className={styles.periodGroup} role="group" aria-label={`${label} AM or PM`}>
+          {(["AM", "PM"] as const).map((p) => {
+            const active = period === p;
+            return (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChange24(from12hParts(hour12, minute, p))}
+                className={`${styles.periodBtn} ${active ? styles.periodBtnActive : ""}`}
+              >
+                {p}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </fieldset>
+  );
+}
+
+/** Accessible dialog for creating, editing, or deleting calendar events with AM/PM time controls. */
 export function EventModal({
   initialDraft,
   onSave,
@@ -58,6 +136,9 @@ export function EventModal({
   }, [onClose]);
 
   const isEditing = Boolean(initialDraft.id);
+  const startMin = parseTimeToMinutes(startTime);
+  const endMin = parseTimeToMinutes(endTime);
+  const durationMinutes = endMin - startMin;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -70,7 +151,7 @@ export function EventModal({
       setError("Please choose a date.");
       return;
     }
-    if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)) {
+    if (durationMinutes <= 0) {
       setError("End time must be after start time.");
       return;
     }
@@ -131,19 +212,28 @@ export function EventModal({
             onChange={(e) => setDate(e.target.value)}
           />
 
-          <div className={styles.timeRow}>
-            <Input
+          <div className={styles.timeStack}>
+            <TimeField12h
               label="Start time"
-              type="time"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
+              value24={startTime}
+              onChange24={(next) => {
+                setStartTime(next);
+                setError(null);
+              }}
             />
-            <Input
+            <TimeField12h
               label="End time"
-              type="time"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
+              value24={endTime}
+              onChange24={(next) => {
+                setEndTime(next);
+                setError(null);
+              }}
             />
+            <p className={styles.timeSummary}>
+              {durationMinutes > 0
+                ? `${formatTime12h(startTime)} – ${formatTime12h(endTime)} (${formatMinutesDuration(durationMinutes)})`
+                : `${formatTime12h(startTime)} – ${formatTime12h(endTime)} (End time must be after start)`}
+            </p>
           </div>
 
           <Input

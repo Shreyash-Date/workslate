@@ -1,23 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui";
 import {
   HOUR_ROW_HEIGHT_PX,
   SCHEDULE_END_HOUR,
   SCHEDULE_START_HOUR,
+  SNAP_MINUTES,
   layoutDayEvents,
 } from "@/lib/calendarLayout";
 import {
   addDays,
   addMonths,
   formatDayHeaderBadge,
+  formatHourAxisLabel,
   formatMonthYearLabel,
+  formatTime12h,
   formatWeekRangeLabel,
   getLocalDateKey,
   getMonthGridDays,
   getWeekDays,
+  minutesToTime24,
+  parseTimeToMinutes,
 } from "@/lib/date";
 import {
   STORAGE_KEYS,
@@ -44,18 +49,21 @@ const HOURS = Array.from(
 const WEEKDAY_SHORT = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
 const SERVER_FALLBACK_DATE = new Date(2026, 0, 1);
 const SERVER_FALLBACK_EVENTS: CalendarEvent[] = [];
-
-function formatHourLabel(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00`;
-}
+const MAX_DAY_MINUTES = 23 * 60 + 59;
 
 function buildDefaultDraft(dateKey: string, startHour = 9): EventDraft {
-  const safeStart = Math.max(SCHEDULE_START_HOUR, Math.min(startHour, 20));
+  const safeStart = Math.max(SCHEDULE_START_HOUR, Math.min(startHour, 23));
+  const startTime = `${String(safeStart).padStart(2, "0")}:00`;
+  const endTime =
+    safeStart === 23
+      ? "23:59"
+      : `${String(safeStart + 1).padStart(2, "0")}:00`;
+
   return {
     title: "",
     date: dateKey,
-    startTime: `${String(safeStart).padStart(2, "0")}:00`,
-    endTime: `${String(safeStart + 1).padStart(2, "0")}:00`,
+    startTime,
+    endTime,
     category: "",
     color: "yellow",
   };
@@ -63,10 +71,31 @@ function buildDefaultDraft(dateKey: string, startHour = 9): EventDraft {
 
 interface SyncErrorState {
   message: string;
-  retry?: () => void;
+  retryAction?:
+    | { kind: "save"; event: CalendarEvent; isEdit: boolean }
+    | { kind: "delete"; eventId: string };
 }
 
-/** Interactive Day, Week, and Month calendar backed by Supabase when signed in or localStorage in demo mode. */
+interface DragPreview {
+  eventId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+}
+
+interface DragSession {
+  event: CalendarEvent;
+  mode: "move" | "resize";
+  startClientX: number;
+  startClientY: number;
+  origStartMin: number;
+  origEndMin: number;
+  hasMoved: boolean;
+  weekGridEl: HTMLDivElement | null;
+  weekDateKeys: string[];
+}
+
+/** Interactive Day, Week, and Month calendar with 12h AM/PM timeline, drag/resize, and Supabase sync. */
 export function CalendarBoard() {
   const mounted = useIsMounted();
   const { user, status: authStatus, sessionEpoch, handleSessionExpired } = useAuth();
@@ -84,8 +113,14 @@ export function CalendarBoard() {
   const [remoteEvents, setRemoteEvents] = useState<CalendarEvent[]>([]);
   const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<SyncErrorState | null>(null);
+  const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
 
   const confirmedEventsRef = useRef<CalendarEvent[]>([]);
+  const scheduleScrollRef = useRef<HTMLDivElement | null>(null);
+  const weekColumnsRef = useRef<HTMLDivElement | null>(null);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const dragPreviewRef = useRef<DragPreview | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalDraft, setModalDraft] = useState<EventDraft>(() =>
@@ -106,6 +141,15 @@ export function CalendarBoard() {
 
     return () => window.clearInterval(interval);
   }, []);
+
+  // Scroll 24h schedule to 8:00 AM initially so daytime slots are immediately visible.
+  useEffect(() => {
+    if (view === "month") return;
+    const container = scheduleScrollRef.current;
+    if (container && container.scrollTop === 0) {
+      container.scrollTop = 8 * HOUR_ROW_HEIGHT_PX - 12;
+    }
+  }, [view]);
 
   useEffect(() => {
     if (!isSignedIn || !user || !currentSessionKey) return;
@@ -141,14 +185,30 @@ export function CalendarBoard() {
   const isLoadingRemote =
     authStatus === "loading" ||
     Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
-  const events = isSignedIn ? remoteEvents : demoEvents;
-  const setEvents = (updater: (prev: CalendarEvent[]) => CalendarEvent[]) => {
-    if (isSignedIn) {
-      setRemoteEvents(updater);
-    } else {
-      setDemoEvents(updater);
-    }
-  };
+  const baseEvents = isSignedIn ? remoteEvents : demoEvents;
+  const events = dragPreview
+    ? baseEvents.map((evt) =>
+        evt.id === dragPreview.eventId
+          ? {
+              ...evt,
+              date: dragPreview.date,
+              startTime: dragPreview.startTime,
+              endTime: dragPreview.endTime,
+            }
+          : evt,
+      )
+    : baseEvents;
+
+  const setEvents = useCallback(
+    (updater: (prev: CalendarEvent[]) => CalendarEvent[]) => {
+      if (isSignedIn) {
+        setRemoteEvents(updater);
+      } else {
+        setDemoEvents(updater);
+      }
+    },
+    [isSignedIn, setDemoEvents],
+  );
 
   const currentNow = tickDate ?? (mounted ? new Date() : SERVER_FALLBACK_DATE);
   const focusDate = selectedDate ?? currentNow;
@@ -156,6 +216,209 @@ export function CalendarBoard() {
 
   const weekDays = getWeekDays(focusDate);
   const monthDays = getMonthGridDays(focusDate);
+
+  const persistRemoteEvent = useCallback(
+    (savedEvent: CalendarEvent, isEdit: boolean) => {
+      if (!isSignedIn || !user) return;
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase) return;
+
+      const applyOptimistic = (list: CalendarEvent[]) =>
+        isEdit
+          ? list.map((evt) => (evt.id === savedEvent.id ? savedEvent : evt))
+          : [...list, savedEvent];
+
+      setRemoteEvents(applyOptimistic);
+      setSyncError(null);
+
+      void upsertUserEvent(supabase, user.id, savedEvent)
+        .then(() => {
+          confirmedEventsRef.current = applyOptimistic(confirmedEventsRef.current);
+        })
+        .catch((err) => {
+          setRemoteEvents(confirmedEventsRef.current);
+          if (isAuthExpiredError(err as { code?: string; message?: string })) {
+            handleSessionExpired();
+          } else {
+            setSyncError({
+              message:
+                "Could not save calendar event to Supabase. Changes were reverted.",
+              retryAction: { kind: "save", event: savedEvent, isEdit },
+            });
+          }
+        });
+    },
+    [isSignedIn, user, handleSessionExpired],
+  );
+
+  const commitUpdatedEvent = useCallback(
+    (updated: CalendarEvent) => {
+      if (isSignedIn && user) {
+        persistRemoteEvent(updated, true);
+      } else {
+        setEvents((prev) =>
+          prev.map((evt) => (evt.id === updated.id ? updated : evt)),
+        );
+        setSyncError(null);
+      }
+    },
+    [isSignedIn, user, persistRemoteEvent, setEvents],
+  );
+
+  // Global pointer drag/resize lifecycle for Google-Calendar-style time adjustment.
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+
+      const dx = e.clientX - session.startClientX;
+      const dy = e.clientY - session.startClientY;
+
+      if (!session.hasMoved) {
+        if (Math.hypot(dx, dy) < 5) return;
+        session.hasMoved = true;
+      }
+
+      const rawDeltaMin = (dy / HOUR_ROW_HEIGHT_PX) * 60;
+      const snappedDeltaMin = Math.round(rawDeltaMin / SNAP_MINUTES) * SNAP_MINUTES;
+
+      if (session.mode === "move") {
+        const duration = Math.max(
+          SNAP_MINUTES,
+          session.origEndMin - session.origStartMin,
+        );
+        const maxStart = MAX_DAY_MINUTES - duration;
+        const nextStart = Math.max(
+          0,
+          Math.min(
+            maxStart,
+            Math.round((session.origStartMin + snappedDeltaMin) / SNAP_MINUTES) *
+              SNAP_MINUTES,
+          ),
+        );
+        const nextEnd = Math.min(MAX_DAY_MINUTES, nextStart + duration);
+
+        let nextDate = session.event.date;
+        if (session.weekGridEl && session.weekDateKeys.length === 7) {
+          const rect = session.weekGridEl.getBoundingClientRect();
+          if (rect.width > 0) {
+            const relX = e.clientX - rect.left;
+            const colIdx = Math.max(
+              0,
+              Math.min(6, Math.floor((relX / rect.width) * 7)),
+            );
+            nextDate = session.weekDateKeys[colIdx];
+          }
+        }
+
+        const preview: DragPreview = {
+          eventId: session.event.id,
+          date: nextDate,
+          startTime: minutesToTime24(nextStart),
+          endTime: minutesToTime24(nextEnd),
+        };
+        dragPreviewRef.current = preview;
+        setDragPreview(preview);
+      } else {
+        const minEnd = session.origStartMin + SNAP_MINUTES;
+        const rawEnd = session.origEndMin + snappedDeltaMin;
+        const snappedEnd =
+          rawEnd >= 23 * 60 + 50
+            ? MAX_DAY_MINUTES
+            : Math.max(
+                minEnd,
+                Math.min(
+                  MAX_DAY_MINUTES,
+                  Math.round(rawEnd / SNAP_MINUTES) * SNAP_MINUTES,
+                ),
+              );
+
+        const preview: DragPreview = {
+          eventId: session.event.id,
+          date: session.event.date,
+          startTime: session.event.startTime,
+          endTime: minutesToTime24(snappedEnd),
+        };
+        dragPreviewRef.current = preview;
+        setDragPreview(preview);
+      }
+    };
+
+    const finishDrag = (commit: boolean) => {
+      const session = dragSessionRef.current;
+      const preview = dragPreviewRef.current;
+      dragSessionRef.current = null;
+      dragPreviewRef.current = null;
+      setDragPreview(null);
+
+      if (!session) return;
+
+      if (session.hasMoved) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+
+        if (
+          commit &&
+          preview &&
+          (preview.date !== session.event.date ||
+            preview.startTime !== session.event.startTime ||
+            preview.endTime !== session.event.endTime)
+        ) {
+          commitUpdatedEvent({
+            ...session.event,
+            date: preview.date,
+            startTime: preview.startTime,
+            endTime: preview.endTime,
+          });
+        }
+      }
+    };
+
+    const handlePointerUp = () => finishDrag(true);
+    const handlePointerCancel = () => finishDrag(false);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && dragSessionRef.current) {
+        finishDrag(false);
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [commitUpdatedEvent]);
+
+  const startEventPointerDrag = (
+    e: React.PointerEvent,
+    event: CalendarEvent,
+    mode: "move" | "resize",
+  ) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (mode === "resize") {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+
+    dragSessionRef.current = {
+      event,
+      mode,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origStartMin: parseTimeToMinutes(event.startTime),
+      origEndMin: parseTimeToMinutes(event.endTime),
+      hasMoved: false,
+      weekGridEl: view === "week" ? weekColumnsRef.current : null,
+      weekDateKeys: weekDays.map((d) => getLocalDateKey(d)),
+    };
+  };
 
   const handlePrev = () => {
     if (view === "day") setSelectedDate(addDays(focusDate, -1));
@@ -180,39 +443,9 @@ export function CalendarBoard() {
   };
 
   const openEditEventModal = (event: CalendarEvent) => {
+    if (suppressNextClickRef.current) return;
     setModalDraft(eventToDraft(event));
     setModalOpen(true);
-  };
-
-  const persistRemoteEvent = (savedEvent: CalendarEvent, isEdit: boolean) => {
-    if (!isSignedIn || !user) return;
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
-
-    const applyOptimistic = (list: CalendarEvent[]) =>
-      isEdit
-        ? list.map((evt) => (evt.id === savedEvent.id ? savedEvent : evt))
-        : [...list, savedEvent];
-
-    setRemoteEvents(applyOptimistic);
-    setSyncError(null);
-
-    void upsertUserEvent(supabase, user.id, savedEvent)
-      .then(() => {
-        confirmedEventsRef.current = applyOptimistic(confirmedEventsRef.current);
-      })
-      .catch((err) => {
-        setRemoteEvents(confirmedEventsRef.current);
-        if (isAuthExpiredError(err as { code?: string; message?: string })) {
-          handleSessionExpired();
-        } else {
-          setSyncError({
-            message:
-              "Could not save calendar event to Supabase. Changes were reverted.",
-            retry: () => persistRemoteEvent(savedEvent, isEdit),
-          });
-        }
-      });
   };
 
   const handleSaveEvent = (draft: EventDraft) => {
@@ -272,7 +505,7 @@ export function CalendarBoard() {
           setSyncError({
             message:
               "Could not delete calendar event from Supabase. Changes were reverted.",
-            retry: () => persistRemoteDelete(eventId),
+            retryAction: { kind: "delete", eventId },
           });
         }
       });
@@ -301,6 +534,12 @@ export function CalendarBoard() {
       : view === "week"
         ? "Previous week"
         : "Previous month";
+  const currentPeriodLabel =
+    view === "day"
+      ? "Today"
+      : view === "week"
+        ? "This week"
+        : "This month";
   const nextLabel =
     view === "day" ? "Next day" : view === "week" ? "Next week" : "Next month";
 
@@ -322,7 +561,7 @@ export function CalendarBoard() {
             key={hour}
             type="button"
             onClick={() => openNewEventModal(dateKey, hour)}
-            aria-label={`Add event on ${dateKey} at ${formatHourLabel(hour)}`}
+            aria-label={`Add event on ${dateKey} at ${formatHourAxisLabel(hour)}`}
             className={styles.hourSlotBtn}
             style={{ height: `${HOUR_ROW_HEIGHT_PX}px` }}
           />
@@ -331,29 +570,41 @@ export function CalendarBoard() {
         {positioned.map(({ event, topPx, heightPx, columnIndex, totalColumns }) => {
           const widthPct = 100 / totalColumns;
           const leftPct = columnIndex * widthPct;
+          const isDraggingThis = dragPreview?.eventId === event.id;
+          const timeRange12 = `${formatTime12h(event.startTime)} – ${formatTime12h(event.endTime)}`;
 
           return (
-            <button
+            <div
               key={event.id}
-              type="button"
-              onClick={() => openEditEventModal(event)}
-              className={`${styles.eventBlock} ${styles[`event-${event.color}`]}`}
+              className={`${styles.eventWrapper} ${styles[`event-${event.color}`]} ${isDraggingThis ? styles.eventDragging : ""}`}
               style={{
                 top: `${topPx}px`,
                 height: `${heightPx}px`,
                 left: `calc(${leftPct}% + 2px)`,
                 width: `calc(${widthPct}% - 4px)`,
               }}
-              aria-label={`${event.title}, ${event.startTime} to ${event.endTime}${event.category ? `, ${event.category}` : ""}`}
+              onPointerDown={(e) => startEventPointerDrag(e, event, "move")}
             >
-              <span className={styles.eventTitle}>{event.title}</span>
-              <span className={styles.eventTime}>
-                {event.startTime} – {event.endTime}
-              </span>
-              {event.category && heightPx >= 64 ? (
-                <span className={styles.eventCategory}>{event.category}</span>
-              ) : null}
-            </button>
+              <button
+                type="button"
+                onClick={() => openEditEventModal(event)}
+                className={styles.eventScrollBtn}
+                aria-label={`${event.title}, ${timeRange12}${event.category ? `, ${event.category}` : ""}`}
+              >
+                <span className={styles.eventTitle}>{event.title}</span>
+                <span className={styles.eventTime}>{timeRange12}</span>
+                {event.category ? (
+                  <span className={styles.eventCategory}>{event.category}</span>
+                ) : null}
+              </button>
+
+              <div
+                aria-hidden="true"
+                title="Drag to adjust end time"
+                className={styles.resizeHandle}
+                onPointerDown={(e) => startEventPointerDrag(e, event, "resize")}
+              />
+            </div>
           );
         })}
       </div>
@@ -393,8 +644,13 @@ export function CalendarBoard() {
             >
               &lt;
             </Button>
-            <Button variant="primary" size="sm" onClick={handleToday}>
-              Today
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleToday}
+              aria-label={`Jump to ${currentPeriodLabel.toLowerCase()}`}
+            >
+              {currentPeriodLabel}
             </Button>
             <Button
               variant="primary"
@@ -425,10 +681,18 @@ export function CalendarBoard() {
         <div role="alert" className={styles.errorBanner}>
           <span>{syncError.message}</span>
           <div className={styles.bannerActions}>
-            {syncError.retry ? (
+            {syncError.retryAction ? (
               <button
                 type="button"
-                onClick={syncError.retry}
+                onClick={() => {
+                  const action = syncError.retryAction;
+                  if (!action) return;
+                  if (action.kind === "save") {
+                    persistRemoteEvent(action.event, action.isEdit);
+                  } else {
+                    persistRemoteDelete(action.eventId);
+                  }
+                }}
                 className={styles.retryErrorBtn}
               >
                 Retry
@@ -448,57 +712,13 @@ export function CalendarBoard() {
 
       {view === "day" && (
         <div className={styles.scheduleFrame}>
-          <div className={styles.dayHeaderBar}>
-            <div className={styles.gutterSpacer} />
-            <div
-              className={`${styles.dayColumnHeader} ${getLocalDateKey(focusDate) === todayKey ? styles.dayColumnHeaderToday : ""}`}
-            >
-              {mounted ? formatDayHeaderBadge(focusDate) : "\u00A0"}
-            </div>
-          </div>
-
-          <div className={styles.scheduleBody}>
-            <div className={styles.timeGutter}>
-              {HOURS.map((hour) => (
-                <div
-                  key={hour}
-                  className={styles.timeLabel}
-                  style={{ height: `${HOUR_ROW_HEIGHT_PX}px` }}
-                >
-                  {formatHourLabel(hour)}
-                </div>
-              ))}
-            </div>
-            <div className={styles.singleDayTrack}>
-              {renderHourlyColumn(focusDate)}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {view === "week" && (
-        <div className={styles.weekScrollWrap}>
-          <div className={styles.weekGridContainer}>
-            <div className={styles.weekHeaderBar}>
+          <div ref={scheduleScrollRef} className={styles.scheduleScrollBody}>
+            <div className={styles.dayHeaderBar}>
               <div className={styles.gutterSpacer} />
-              <div className={styles.weekHeaderDays}>
-                {weekDays.map((day, idx) => {
-                  const key = getLocalDateKey(day);
-                  const isToday = key === todayKey;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        setSelectedDate(day);
-                        setView("day");
-                      }}
-                      className={`${styles.weekHeaderCell} ${isToday ? styles.dayColumnHeaderToday : ""}`}
-                    >
-                      {WEEKDAY_SHORT[idx]} {mounted ? day.getDate() : ""}
-                    </button>
-                  );
-                })}
+              <div
+                className={`${styles.dayColumnHeader} ${getLocalDateKey(focusDate) === todayKey ? styles.dayColumnHeaderToday : ""}`}
+              >
+                {mounted ? formatDayHeaderBadge(focusDate) : "\u00A0"}
               </div>
             </div>
 
@@ -510,12 +730,62 @@ export function CalendarBoard() {
                     className={styles.timeLabel}
                     style={{ height: `${HOUR_ROW_HEIGHT_PX}px` }}
                   >
-                    {formatHourLabel(hour)}
+                    {formatHourAxisLabel(hour)}
                   </div>
                 ))}
+                <div className={styles.endOfDayLabel}>12 AM</div>
               </div>
-              <div className={styles.weekColumns}>
-                {weekDays.map((day) => renderHourlyColumn(day))}
+              <div className={styles.singleDayTrack}>
+                {renderHourlyColumn(focusDate)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {view === "week" && (
+        <div className={styles.weekScrollWrap}>
+          <div className={styles.weekGridContainer}>
+            <div ref={scheduleScrollRef} className={styles.scheduleScrollBody}>
+              <div className={styles.weekHeaderBar}>
+                <div className={styles.gutterSpacer} />
+                <div className={styles.weekHeaderDays}>
+                  {weekDays.map((day, idx) => {
+                    const key = getLocalDateKey(day);
+                    const isToday = key === todayKey;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDate(day);
+                          setView("day");
+                        }}
+                        className={`${styles.weekHeaderCell} ${isToday ? styles.dayColumnHeaderToday : ""}`}
+                      >
+                        {WEEKDAY_SHORT[idx]} {mounted ? day.getDate() : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={styles.scheduleBody}>
+                <div className={styles.timeGutter}>
+                  {HOURS.map((hour) => (
+                    <div
+                      key={hour}
+                      className={styles.timeLabel}
+                      style={{ height: `${HOUR_ROW_HEIGHT_PX}px` }}
+                    >
+                      {formatHourAxisLabel(hour)}
+                    </div>
+                  ))}
+                  <div className={styles.endOfDayLabel}>12 AM</div>
+                </div>
+                <div ref={weekColumnsRef} className={styles.weekColumns}>
+                  {weekDays.map((day) => renderHourlyColumn(day))}
+                </div>
               </div>
             </div>
           </div>
@@ -575,7 +845,9 @@ export function CalendarBoard() {
                         onClick={() => openEditEventModal(evt)}
                         className={`${styles.monthEventChip} ${styles[`event-${evt.color}`]}`}
                       >
-                        <span className={styles.chipTime}>{evt.startTime}</span>{" "}
+                        <span className={styles.chipTime}>
+                          {formatTime12h(evt.startTime)}
+                        </span>{" "}
                         {evt.title}
                       </button>
                     ))}

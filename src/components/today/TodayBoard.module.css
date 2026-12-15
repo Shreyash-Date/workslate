@@ -410,16 +410,21 @@
     gap: var(--space-6);
   }
 
+  .noteCard {
+    transform: rotate(var(--note-rotate, 0deg));
+  }
+
   .staggerDown {
-    transform: translateY(1.125rem) rotate(0.7deg);
+    transform: translateY(1.125rem) rotate(var(--note-rotate, 0deg));
   }
 
   .staggerUp {
-    transform: translateY(-0.35rem) rotate(-0.7deg);
+    transform: translateY(-0.35rem) rotate(var(--note-rotate, 0deg));
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .noteCard,
   .staggerDown,
   .staggerUp {
     transform: none;

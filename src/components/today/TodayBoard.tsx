@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui";
 import { formatLocalLongDate, formatLocalWeekday, getLocalDateKey } from "@/lib/date";
@@ -34,6 +34,16 @@ const COLOR_LABELS: Record<NoteColor, string> = {
 };
 
 const SERVER_FALLBACK_TASKS: TodayTask[] = getInitialTasks();
+const NOTE_TILT_ANGLES = [-1.6, -1.1, -0.6, 0, 0.6, 1.1, 1.6, 0, -1.3, 1.3] as const;
+
+function getNoteTiltDeg(taskId: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < taskId.length; i += 1) {
+    hash ^= taskId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return NOTE_TILT_ANGLES[(hash >>> 0) % NOTE_TILT_ANGLES.length];
+}
 
 interface PendingDebouncedWrite {
   timerId: number;
@@ -657,9 +667,12 @@ export function TodayBoard() {
                     ? styles.staggerUp
                     : "";
 
+              const tiltDeg = getNoteTiltDeg(task.id);
+
               return (
                 <article
                   key={task.id}
+                  style={{ "--note-rotate": `${tiltDeg}deg` } as CSSProperties}
                   className={`${styles.noteCard} ${styles[`note-${task.color}`]} ${staggerClass} ${task.completed ? styles.noteCompleted : ""}`}
                   aria-label={`Task: ${task.title || "Untitled task"}`}
                 >

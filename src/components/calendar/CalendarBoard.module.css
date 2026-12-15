@@ -113,13 +113,18 @@
 
 .dayHeaderBar,
 .weekHeaderBar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
   display: flex;
   align-items: stretch;
+  background-color: var(--color-bg);
 }
 
 .gutterSpacer {
-  width: 4rem;
+  width: 4.5rem;
   flex-shrink: 0;
+  background-color: var(--color-bg);
 }
 
 .dayColumnHeader {
@@ -162,23 +167,35 @@
   background-color: var(--color-yellow);
 }
 
+.scheduleScrollBody {
+  max-height: 40rem;
+  overflow-y: auto;
+  padding-bottom: 1rem;
+}
+
 .scheduleBody {
   display: flex;
   align-items: flex-start;
+  padding-top: 0.75rem;
 }
 
 .timeGutter {
-  width: 4rem;
+  width: 4.5rem;
   flex-shrink: 0;
 }
 
-.timeLabel {
+.timeLabel,
+.endOfDayLabel {
   padding-right: var(--space-3);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   font-weight: 700;
   text-align: right;
   font-variant-numeric: tabular-nums;
   transform: translateY(-0.55rem);
+}
+
+.endOfDayLabel {
+  height: 1rem;
 }
 
 .singleDayTrack {
@@ -224,24 +241,65 @@
   background-color: rgba(255, 235, 59, 0.25);
 }
 
-.eventBlock {
+.eventWrapper {
   position: absolute;
   z-index: 5;
-  padding: 0.25rem 0.45rem;
   border: 3px solid var(--color-black);
-  text-align: left;
+  box-shadow: var(--shadow-black-sm);
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
-  overflow: hidden;
-  cursor: pointer;
-  box-shadow: var(--shadow-black-sm);
+  touch-action: none;
+  user-select: none;
 }
 
-.eventBlock:hover {
+.eventWrapper:hover {
   z-index: 10;
   transform: translate(-1px, -1px);
   box-shadow: var(--shadow-black-md);
+}
+
+.eventDragging {
+  z-index: 20;
+  opacity: 0.92;
+  box-shadow: var(--shadow-black-lg);
+}
+
+.eventScrollBtn {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 0.25rem 0.45rem 0.45rem;
+  background: transparent;
+  border: none;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  cursor: grab;
+}
+
+.eventScrollBtn::-webkit-scrollbar {
+  display: none;
+}
+
+.eventDragging .eventScrollBtn {
+  cursor: grabbing;
+}
+
+.resizeHandle {
+  height: 7px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  background: transparent;
+}
+
+.resizeHandle:hover {
+  background-color: rgba(0, 0, 0, 0.14);
 }
 
 .eventTitle {
@@ -251,13 +309,13 @@
 }
 
 .eventTime {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .eventCategory {
-  margin-top: auto;
-  align-self: flex-start;
+  display: inline-block;
   padding: 0.05rem 0.3rem;
   background-color: var(--color-white);
   border: 2px solid var(--color-black);

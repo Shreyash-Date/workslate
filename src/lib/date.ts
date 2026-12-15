@@ -118,6 +118,49 @@ export function parseTimeToMinutes(time: string): number {
   return (h || 0) * 60 + (m || 0);
 }
 
+export function minutesToTime24(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+export function to12hParts(time24: string): {
+  hour12: number;
+  minute: number;
+  period: "AM" | "PM";
+} {
+  const [rawH, rawM] = time24.split(":").map(Number);
+  const h24 = Number.isFinite(rawH) ? ((rawH % 24) + 24) % 24 : 9;
+  const minute = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+  const period: "AM" | "PM" = h24 >= 12 ? "PM" : "AM";
+  const hour12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return { hour12, minute, period };
+}
+
+export function from12hParts(
+  hour12: number,
+  minute: number,
+  period: "AM" | "PM",
+): string {
+  const normalizedHour = ((hour12 % 12) + 12) % 12;
+  const h24 = period === "PM" ? normalizedHour + 12 : normalizedHour;
+  return `${String(h24).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+export function formatTime12h(time24: string): string {
+  const { hour12, minute, period } = to12hParts(time24);
+  return `${hour12}:${String(minute).padStart(2, "0")} ${period}`;
+}
+
+export function formatHourAxisLabel(hour24: number): string {
+  const normalized = ((hour24 % 24) + 24) % 24;
+  if (normalized === 0) return "12 AM";
+  if (normalized < 12) return `${normalized} AM`;
+  if (normalized === 12) return "12 PM";
+  return `${normalized - 12} PM`;
+}
+
 export function formatMinutesDuration(totalMinutes: number): string {
   const hours = Math.floor(totalMinutes / 60);
   const mins = totalMinutes % 60;

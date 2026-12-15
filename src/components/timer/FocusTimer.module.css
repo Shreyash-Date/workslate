@@ -128,17 +128,6 @@
   letter-spacing: 0.04em;
 }
 
-.lengthSelect {
-  min-width: 8.5rem;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  background-color: var(--color-yellow);
-  border: var(--border-strong);
-  border-radius: var(--radius-none);
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .actionButtons {
   display: flex;
   align-items: center;

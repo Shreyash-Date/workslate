@@ -3,14 +3,16 @@
   top: 0;
   z-index: 40;
   background-color: var(--color-bg);
-  border-bottom: var(--border-strong);
+  padding: var(--space-3) var(--space-4) var(--space-2);
 }
 
 .inner {
   max-width: var(--max-width-app);
-  min-height: var(--nav-height);
   margin: 0 auto;
-  padding: var(--space-3) var(--space-4);
+  padding: 0.625rem 0.875rem;
+  background-color: #fdf6dc;
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-md);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -130,8 +132,11 @@
 }
 
 .sessionBanner {
+  max-width: var(--max-width-app);
+  margin: var(--space-2) auto 0;
   background-color: var(--color-red);
-  border-top: var(--border-default);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-sm);
   padding: var(--space-2) var(--space-4);
   display: flex;
   align-items: center;
@@ -162,8 +167,12 @@
 }
 
 @media (min-width: 640px) {
+  .header {
+    padding: var(--space-4) var(--space-6) var(--space-2);
+  }
+
   .inner {
-    padding: var(--space-3) var(--space-6);
+    padding: 0.75rem 1.25rem;
   }
 
   .navGroup {

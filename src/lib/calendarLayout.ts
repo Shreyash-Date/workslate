@@ -1,9 +1,10 @@
 import { parseTimeToMinutes } from "./date";
 import type { CalendarEvent } from "./types";
 
-export const SCHEDULE_START_HOUR = 7;
-export const SCHEDULE_END_HOUR = 21;
+export const SCHEDULE_START_HOUR = 0;
+export const SCHEDULE_END_HOUR = 23;
 export const HOUR_ROW_HEIGHT_PX = 56;
+export const SNAP_MINUTES = 15;
 
 export interface PositionedEvent {
   event: CalendarEvent;
@@ -43,7 +44,7 @@ export function layoutDayEvents(events: CalendarEvent[]): PositionedEvent[] {
     const rawStart = parseTimeToMinutes(event.startTime);
     const rawEnd = parseTimeToMinutes(event.endTime);
     const startMin = Math.max(scheduleStartMin, Math.min(rawStart, scheduleEndMin - 15));
-    const endMin = Math.min(scheduleEndMin, Math.max(rawEnd, startMin + 30));
+    const endMin = Math.min(scheduleEndMin, Math.max(rawEnd, startMin + 15));
 
     active = active.filter((item) => item.endMin > startMin);
     if (active.length === 0) {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { Button, Card } from "@/components/ui";
+import { Button, Card, SelectDropdown } from "@/components/ui";
 import {
   formatMinutesDuration,
   formatTimeFromIso,
@@ -392,18 +392,17 @@ export function FocusTimer() {
             <label htmlFor="session-length-select" className={styles.lengthLabel}>
               SESSION LENGTH
             </label>
-            <select
+            <SelectDropdown
               id="session-length-select"
               value={activeMinutes}
-              onChange={(e) => handleLengthChange(Number(e.target.value))}
-              className={styles.lengthSelect}
-            >
-              {availableLengths.map((len) => (
-                <option key={len} value={len}>
-                  {len} min
-                </option>
-              ))}
-            </select>
+              options={availableLengths.map((len) => ({
+                value: len,
+                label: `${len} min`,
+              }))}
+              onChange={(nextMinutes) => handleLengthChange(nextMinutes)}
+              ariaLabel="Session length"
+              size="md"
+            />
           </div>
 
           <div className={styles.actionButtons}>

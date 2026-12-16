@@ -110,9 +110,11 @@
 
 .profileDropdown {
   position: absolute;
-  right: 0;
+  left: 0;
+  right: auto;
   top: calc(100% + 0.5rem);
   min-width: 14rem;
+  max-width: calc(100vw - 2.5rem);
   background-color: var(--color-white);
   border: var(--border-strong);
   box-shadow: var(--shadow-black-md);
@@ -166,6 +168,13 @@
   cursor: pointer;
 }
 
+@media (max-width: 639px) {
+  .inner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 @media (min-width: 640px) {
   .header {
     padding: var(--space-4) var(--space-6) var(--space-2);
@@ -173,6 +182,11 @@
 
   .inner {
     padding: 0.75rem 1.25rem;
+  }
+
+  .profileDropdown {
+    left: auto;
+    right: 0;
   }
 
   .navGroup {

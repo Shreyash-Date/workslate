@@ -21,7 +21,7 @@ export function PublicHeader() {
           <span className={styles.logoDot} />
           <span className={styles.logoDot} />
         </span>
-        <span className={styles.wordmark}>workslate</span>
+        <span className={styles.wordmark}>WorkSlate</span>
       </Link>
 
       <nav aria-label="Account" className={styles.actions}>

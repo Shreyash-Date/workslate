@@ -718,7 +718,12 @@ export function CalendarBoard() {
                         }}
                         className={`${styles.weekHeaderCell} ${isToday ? styles.dayColumnHeaderToday : ""}`}
                       >
-                        {WEEKDAY_SHORT[idx]} {mounted ? day.getDate() : ""}
+                        <span className={styles.weekDayName}>
+                          {WEEKDAY_SHORT[idx]}
+                        </span>{" "}
+                        <span className={styles.weekDayNum}>
+                          {mounted ? day.getDate() : ""}
+                        </span>
                       </button>
                     );
                   })}

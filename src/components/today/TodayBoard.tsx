@@ -4,12 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui";
 import { formatLocalLongDate, formatLocalWeekday, getLocalDateKey } from "@/lib/date";
-import {
-  NOTE_COLORS,
-  STORAGE_KEYS,
-  createId,
-  getInitialTasks,
-} from "@/lib/storage";
+import { NOTE_COLORS } from "@/lib/storage";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   deleteUserSubtask,
@@ -22,7 +17,7 @@ import {
   updateUserTask,
 } from "@/lib/supabase/repositories";
 import type { NoteColor, TodayTask } from "@/lib/types";
-import { useIsMounted, useLocalStore } from "@/lib/useLocalStore";
+import { useIsMounted } from "@/lib/useLocalStore";
 import styles from "./TodayBoard.module.css";
 
 const COLOR_LABELS: Record<NoteColor, string> = {
@@ -33,7 +28,6 @@ const COLOR_LABELS: Record<NoteColor, string> = {
   orange: "Orange",
 };
 
-const SERVER_FALLBACK_TASKS: TodayTask[] = getInitialTasks();
 const NOTE_TILT_ANGLES = [-1.6, -1.1, -0.6, 0, 0.6, 1.1, 1.6, 0, -1.3, 1.3] as const;
 
 function getNoteTiltDeg(taskId: string): number {
@@ -58,12 +52,7 @@ export function TodayBoard() {
   const isSignedIn = authStatus === "authenticated" && Boolean(user);
   const currentSessionKey = user ? `${user.id}:${sessionEpoch}` : null;
 
-  const [demoTasks, setDemoTasks] = useLocalStore<TodayTask[]>(
-    STORAGE_KEYS.tasks,
-    SERVER_FALLBACK_TASKS,
-    getInitialTasks,
-  );
-  const [remoteTasks, setRemoteTasks] = useState<TodayTask[]>([]);
+  const [tasks, setTasks] = useState<TodayTask[]>([]);
   const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [tickDate, setTickDate] = useState<Date | null>(null);
@@ -95,7 +84,7 @@ export function TodayBoard() {
     try {
       const rows = await loadOrSeedUserTasks(supabase, user.id);
       confirmedTasksRef.current = rows;
-      setRemoteTasks(rows);
+      setTasks(rows);
       setLoadedSessionKey(currentSessionKey);
       setSyncError(null);
     } catch (err: unknown) {
@@ -118,7 +107,7 @@ export function TodayBoard() {
       .then((rows) => {
         if (cancelled) return;
         confirmedTasksRef.current = rows;
-        setRemoteTasks(rows);
+        setTasks(rows);
         setLoadedSessionKey(currentSessionKey);
         setSyncError(null);
       })
@@ -189,17 +178,9 @@ export function TodayBoard() {
   const isLoadingRemote =
     authStatus === "loading" ||
     Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
-  const tasks = isSignedIn ? remoteTasks : demoTasks;
-  const setTasks = (updater: (prev: TodayTask[]) => TodayTask[]) => {
-    if (isSignedIn) {
-      setRemoteTasks(updater);
-    } else {
-      setDemoTasks(updater);
-    }
-  };
 
   const handleSupabaseWriteFailure = (err: unknown, fallbackMessage: string) => {
-    setRemoteTasks(confirmedTasksRef.current);
+    setTasks(confirmedTasksRef.current);
     if (isAuthExpiredError(err as { code?: string; message?: string })) {
       handleSessionExpired();
     } else {
@@ -255,10 +236,7 @@ export function TodayBoard() {
   const handleAddTask = () => {
     const nextColor = NOTE_COLORS[tasks.length % NOTE_COLORS.length];
     const newTask: TodayTask = {
-      id:
-        isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : createId("task"),
+      id: crypto.randomUUID(),
       title: "New study task",
       category: "GENERAL",
       color: nextColor,
@@ -529,10 +507,7 @@ export function TodayBoard() {
     if (!draft) return;
 
     const newSub = {
-      id:
-        isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : createId("sub"),
+      id: crypto.randomUUID(),
       title: draft,
       completed: false,
     };
@@ -574,6 +549,10 @@ export function TodayBoard() {
       }
     }
   };
+
+  if (!isSignedIn || !user) {
+    return null;
+  }
 
   const weekdayLabel = currentDate ? formatLocalWeekday(currentDate) : "TODAY";
   const dateLabel = currentDate ? formatLocalLongDate(currentDate) : "\u00A0";

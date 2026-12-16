@@ -4,10 +4,34 @@ import { ROUTES } from "@/lib/routes";
 import { getSupabaseConfig } from "@/lib/supabaseConfig";
 import type { Database } from "@/lib/supabase/database.types";
 
-/** Refreshes Supabase auth cookies on requests and redirects signed-in users off auth pages. */
+const PRIVATE_PREFIXES = [ROUTES.today, ROUTES.calendar, ROUTES.timer] as const;
+
+function isPrivateRoute(pathname: string): boolean {
+  return PRIVATE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+function isPublicAuthOrLanding(pathname: string): boolean {
+  return (
+    pathname === ROUTES.home ||
+    pathname === ROUTES.login ||
+    pathname === ROUTES.signup
+  );
+}
+
+/** Enforces auth boundaries, refreshes Supabase cookies, and keeps signed-out visitors off private routes. */
 export async function proxy(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
   const config = getSupabaseConfig();
+
   if (!config) {
+    if (isPrivateRoute(pathname)) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = ROUTES.login;
+      loginUrl.search = "";
+      return NextResponse.redirect(loginUrl);
+    }
     return NextResponse.next();
   }
 
@@ -34,16 +58,23 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  if (user && (pathname === ROUTES.login || pathname === ROUTES.signup)) {
+  const redirectWithCookies = (targetPathname: string) => {
     const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = ROUTES.today;
+    redirectUrl.pathname = targetPathname;
     redirectUrl.search = "";
     const redirectResponse = NextResponse.redirect(redirectUrl);
     for (const cookie of response.cookies.getAll()) {
       redirectResponse.cookies.set(cookie);
     }
     return redirectResponse;
+  };
+
+  if (!user && isPrivateRoute(pathname)) {
+    return redirectWithCookies(ROUTES.login);
+  }
+
+  if (user && isPublicAuthOrLanding(pathname)) {
+    return redirectWithCookies(ROUTES.today);
   }
 
   return response;

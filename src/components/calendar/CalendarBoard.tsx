@@ -24,11 +24,6 @@ import {
   minutesToTime24,
   parseTimeToMinutes,
 } from "@/lib/date";
-import {
-  STORAGE_KEYS,
-  createId,
-  getInitialEvents,
-} from "@/lib/storage";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   deleteUserEvent,
@@ -37,7 +32,7 @@ import {
   upsertUserEvent,
 } from "@/lib/supabase/repositories";
 import type { CalendarEvent, CalendarView } from "@/lib/types";
-import { useIsMounted, useLocalStore } from "@/lib/useLocalStore";
+import { useIsMounted } from "@/lib/useLocalStore";
 import { EventModal, eventToDraft, type EventDraft } from "./EventModal";
 import styles from "./CalendarBoard.module.css";
 
@@ -48,7 +43,6 @@ const HOURS = Array.from(
 
 const WEEKDAY_SHORT = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
 const SERVER_FALLBACK_DATE = new Date(2026, 0, 1);
-const SERVER_FALLBACK_EVENTS: CalendarEvent[] = [];
 const MAX_DAY_MINUTES = 23 * 60 + 59;
 
 function buildDefaultDraft(dateKey: string, startHour = 9): EventDraft {
@@ -105,11 +99,6 @@ export function CalendarBoard() {
   const [view, setView] = useState<CalendarView>("week");
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [tickDate, setTickDate] = useState<Date | null>(null);
-  const [demoEvents, setDemoEvents] = useLocalStore<CalendarEvent[]>(
-    STORAGE_KEYS.events,
-    SERVER_FALLBACK_EVENTS,
-    getInitialEvents,
-  );
   const [remoteEvents, setRemoteEvents] = useState<CalendarEvent[]>([]);
   const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<SyncErrorState | null>(null);
@@ -185,9 +174,8 @@ export function CalendarBoard() {
   const isLoadingRemote =
     authStatus === "loading" ||
     Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
-  const baseEvents = isSignedIn ? remoteEvents : demoEvents;
   const events = dragPreview
-    ? baseEvents.map((evt) =>
+    ? remoteEvents.map((evt) =>
         evt.id === dragPreview.eventId
           ? {
               ...evt,
@@ -197,18 +185,7 @@ export function CalendarBoard() {
             }
           : evt,
       )
-    : baseEvents;
-
-  const setEvents = useCallback(
-    (updater: (prev: CalendarEvent[]) => CalendarEvent[]) => {
-      if (isSignedIn) {
-        setRemoteEvents(updater);
-      } else {
-        setDemoEvents(updater);
-      }
-    },
-    [isSignedIn, setDemoEvents],
-  );
+    : remoteEvents;
 
   const currentNow = tickDate ?? (mounted ? new Date() : SERVER_FALLBACK_DATE);
   const focusDate = selectedDate ?? currentNow;
@@ -253,16 +230,10 @@ export function CalendarBoard() {
 
   const commitUpdatedEvent = useCallback(
     (updated: CalendarEvent) => {
-      if (isSignedIn && user) {
-        persistRemoteEvent(updated, true);
-      } else {
-        setEvents((prev) =>
-          prev.map((evt) => (evt.id === updated.id ? updated : evt)),
-        );
-        setSyncError(null);
-      }
+      if (!isSignedIn || !user) return;
+      persistRemoteEvent(updated, true);
     },
-    [isSignedIn, user, persistRemoteEvent, setEvents],
+    [isSignedIn, user, persistRemoteEvent],
   );
 
   // Global pointer drag/resize lifecycle for Google-Calendar-style time adjustment.
@@ -449,12 +420,9 @@ export function CalendarBoard() {
   };
 
   const handleSaveEvent = (draft: EventDraft) => {
+    if (!isSignedIn || !user) return;
     const isEdit = Boolean(draft.id);
-    const eventId =
-      draft.id ??
-      (isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : createId("evt"));
+    const eventId = draft.id ?? crypto.randomUUID();
 
     const savedEvent: CalendarEvent = {
       id: eventId,
@@ -467,20 +435,7 @@ export function CalendarBoard() {
     };
 
     setModalOpen(false);
-
-    if (isSignedIn && user) {
-      persistRemoteEvent(savedEvent, isEdit);
-      return;
-    }
-
-    if (isEdit) {
-      setEvents((prev) =>
-        prev.map((evt) => (evt.id === draft.id ? savedEvent : evt)),
-      );
-    } else {
-      setEvents((prev) => [...prev, savedEvent]);
-    }
-    setSyncError(null);
+    persistRemoteEvent(savedEvent, isEdit);
   };
 
   const persistRemoteDelete = (eventId: string) => {
@@ -512,13 +467,9 @@ export function CalendarBoard() {
   };
 
   const handleDeleteEvent = (eventId: string) => {
+    if (!isSignedIn || !user) return;
     setModalOpen(false);
-    if (isSignedIn && user) {
-      persistRemoteDelete(eventId);
-      return;
-    }
-    setEvents((prev) => prev.filter((evt) => evt.id !== eventId));
-    setSyncError(null);
+    persistRemoteDelete(eventId);
   };
 
   const rangeLabel =
@@ -610,6 +561,10 @@ export function CalendarBoard() {
       </div>
     );
   };
+
+  if (!isSignedIn || !user) {
+    return null;
+  }
 
   return (
     <div className={styles.page}>

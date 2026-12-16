@@ -1,0 +1,133 @@
+.viewport {
+  min-height: 100dvh;
+  background-color: var(--color-bg);
+  padding: clamp(0.625rem, 2vw, 1.25rem);
+  display: flex;
+}
+
+.outerFrame {
+  flex: 1;
+  max-width: 78rem;
+  margin: 0 auto;
+  border: var(--border-strong);
+  padding: 0.25rem;
+  background-color: var(--color-bg);
+  display: flex;
+}
+
+.innerFrame {
+  flex: 1;
+  border: 2px solid var(--color-black);
+  padding: clamp(1rem, 3vw, 2rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.hero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(1.25rem, 3vh, 2rem);
+  padding: var(--space-3) 0;
+  text-align: center;
+}
+
+.slateCard {
+  position: relative;
+  width: min(100%, 21.5rem);
+  padding: clamp(2rem, 5vh, 2.75rem) var(--space-6) clamp(1.5rem, 4vh, 2rem);
+  background-color: var(--color-yellow);
+  border: var(--border-strong);
+  box-shadow: 8px 8px 0 var(--color-black);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+}
+
+.tapeTab {
+  position: absolute;
+  top: -0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4.5rem;
+  height: 0.85rem;
+  background-color: var(--color-surface-cream);
+  border: 3px solid var(--color-black);
+}
+
+.emblemWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.circle {
+  width: clamp(6.5rem, 18vw, 7.75rem);
+  height: clamp(6.5rem, 18vw, 7.75rem);
+  border-radius: 9999px;
+  background-color: var(--color-surface-cream);
+  border: 3px solid var(--color-black);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.plusBadge {
+  position: absolute;
+  top: 0.125rem;
+  right: -0.35rem;
+  width: 2rem;
+  height: 2rem;
+  background-color: var(--color-blue);
+  color: var(--color-ink);
+  border: 3px solid var(--color-black);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cardEyebrow {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-ink);
+}
+
+.headline {
+  font-size: clamp(1.375rem, 3vw, 1.875rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+}
+
+.cornerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cornerBlue,
+.cornerYellow {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 3px solid var(--color-black);
+}
+
+.cornerBlue {
+  background-color: var(--color-blue);
+}
+
+.cornerYellow {
+  background-color: var(--color-yellow);
+}

@@ -19,6 +19,15 @@
   padding-top: var(--space-8);
 }
 
+.authGateNotice {
+  padding: var(--space-3) var(--space-5);
+  background-color: var(--color-white);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-md);
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
 @media (min-width: 640px) {
   .main {
     padding: var(--space-8) var(--space-6) var(--space-12);

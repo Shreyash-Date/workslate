@@ -1,4 +1,9 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, type ReactNode } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { ROUTES } from "@/lib/routes";
 import { TopNav } from "./TopNav";
 import styles from "./AppShell.module.css";
 
@@ -7,8 +12,30 @@ interface AppShellProps {
   centered?: boolean;
 }
 
-/** Shared application shell containing the top navigation and main content container. */
+/** Private application shell that blocks dashboard rendering unless authenticated. */
 export function AppShell({ children, centered = false }: AppShellProps) {
+  const router = useRouter();
+  const { user, status, isSigningOut } = useAuth();
+
+  useEffect(() => {
+    if (status === "loading" || isSigningOut) return;
+    if (status !== "authenticated" || !user) {
+      router.replace(ROUTES.login);
+    }
+  }, [status, user, isSigningOut, router]);
+
+  if (status !== "authenticated" || !user) {
+    return (
+      <div className={styles.shell}>
+        <main id="main-content" className={`${styles.main} ${styles.centered}`}>
+          <p role="status" className={styles.authGateNotice}>
+            {isSigningOut ? "Signing out..." : "Verifying session..."}
+          </p>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className={styles.shell}>
       <TopNav />

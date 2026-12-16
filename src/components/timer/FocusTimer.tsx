@@ -10,7 +10,6 @@ import {
   getLocalDateKey,
   getWeekDays,
 } from "@/lib/date";
-import { STORAGE_KEYS, createId } from "@/lib/storage";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   fetchUserFocusSessions,
@@ -18,14 +17,12 @@ import {
   isAuthExpiredError,
 } from "@/lib/supabase/repositories";
 import type { FocusSession, TimerMode } from "@/lib/types";
-import { useIsMounted, useLocalStore } from "@/lib/useLocalStore";
+import { useIsMounted } from "@/lib/useLocalStore";
 import styles from "./FocusTimer.module.css";
 
 const FOCUS_LENGTHS = [15, 25, 45, 60] as const;
 const BREAK_LENGTHS = [5, 10, 15] as const;
 const WEEKDAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"] as const;
-const SERVER_FALLBACK_SESSIONS: FocusSession[] = [];
-const EMPTY_CLIENT_SESSIONS = () => [] as FocusSession[];
 
 function formatCountdown(totalSeconds: number): string {
   const safe = Math.max(0, totalSeconds);
@@ -53,12 +50,7 @@ export function FocusTimer() {
   const [status, setStatus] = useState<"idle" | "running" | "paused">("idle");
   const [completionBanner, setCompletionBanner] = useState<string | null>(null);
 
-  const [demoSessions, setDemoSessions] = useLocalStore<FocusSession[]>(
-    STORAGE_KEYS.sessions,
-    SERVER_FALLBACK_SESSIONS,
-    EMPTY_CLIENT_SESSIONS,
-  );
-  const [remoteSessions, setRemoteSessions] = useState<FocusSession[]>([]);
+  const [sessions, setRemoteSessions] = useState<FocusSession[]>([]);
   const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<SyncErrorState | null>(null);
   const [tickDate, setTickDate] = useState<Date | null>(null);
@@ -157,7 +149,6 @@ export function FocusTimer() {
   const isLoadingRemote =
     authStatus === "loading" ||
     Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
-  const sessions = isSignedIn ? remoteSessions : demoSessions;
 
   const referenceDate = tickDate ?? (mounted ? new Date() : null);
   const todayKey = referenceDate ? getLocalDateKey(referenceDate) : "";
@@ -185,10 +176,7 @@ export function FocusTimer() {
 
         if (mode === "focus") {
           const logged: FocusSession = {
-            id:
-              isSignedIn && typeof crypto !== "undefined" && crypto.randomUUID
-                ? crypto.randomUUID()
-                : createId("session"),
+            id: crypto.randomUUID(),
             date: finishedDateKey,
             durationMinutes: focusMinutes,
             completedAt: finishedAt.toISOString(),
@@ -196,11 +184,6 @@ export function FocusTimer() {
 
           if (isSignedIn && user) {
             persistFocusSession(logged);
-          } else {
-            setDemoSessions((prev) => [logged, ...prev]);
-            setCompletionBanner(
-              `Focus session complete — logged ${focusMinutes} min.`,
-            );
           }
         } else {
           setCompletionBanner("Break complete — ready for your next focus block.");
@@ -217,7 +200,6 @@ export function FocusTimer() {
     focusMinutes,
     isSignedIn,
     user,
-    setDemoSessions,
     persistFocusSession,
   ]);
 
@@ -321,6 +303,10 @@ export function FocusTimer() {
       : status === "paused"
         ? handleResume
         : handleStart;
+
+  if (!isSignedIn || !user) {
+    return null;
+  }
 
   return (
     <div className={styles.page}>

@@ -6,10 +6,7 @@ import { useState, type FormEvent } from "react";
 import { Button, Card, Input } from "@/components/ui";
 import { ROUTES } from "@/lib/routes";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import {
-  REQUIRED_SUPABASE_ENV_VARS,
-  isSupabaseConfigured,
-} from "@/lib/supabaseConfig";
+import { REQUIRED_SUPABASE_ENV_VARS } from "@/lib/supabaseConfig";
 import styles from "./AuthForm.module.css";
 
 interface AuthFormProps {
@@ -65,7 +62,7 @@ export function AuthForm({ mode }: AuthFormProps) {
     if (!supabase) {
       setStatus({
         kind: "error",
-        message: `Supabase Auth is not configured yet (missing ${envList}). Local demo mode remains available on Today, Calendar, and Timer.`,
+        message: `Supabase Auth is not configured yet (missing ${envList}).`,
       });
       return;
     }
@@ -144,7 +141,7 @@ export function AuthForm({ mode }: AuthFormProps) {
     if (!supabase) {
       setStatus({
         kind: "error",
-        message: `Supabase Auth is not configured yet (missing ${envList}). Local demo mode remains available on Today, Calendar, and Timer.`,
+        message: `Supabase Auth is not configured yet (missing ${envList}).`,
       });
       return;
     }
@@ -273,11 +270,6 @@ export function AuthForm({ mode }: AuthFormProps) {
           className={`${styles.statusBanner} ${styles[`status-${status.kind}`]}`}
         >
           <p>{status.message}</p>
-          {!isSupabaseConfigured() && status.kind === "error" ? (
-            <Link href={ROUTES.today} className={styles.demoLink}>
-              Continue in local mode →
-            </Link>
-          ) : null}
         </div>
       ) : null}
 

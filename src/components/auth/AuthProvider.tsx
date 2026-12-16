@@ -25,6 +25,7 @@ interface AuthContextValue {
   user: User | null;
   displayName: string | null;
   status: AuthStatus;
+  isSigningOut: boolean;
   sessionEpoch: number;
   authError: string | null;
   signOut: () => Promise<void>;
@@ -53,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>(() =>
     isSupabaseConfigured() ? "loading" : "unconfigured",
   );
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -101,13 +103,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus("unauthenticated");
         setSessionEpoch((n) => n + 1);
         if (unexpected) {
-          setAuthError("Your session expired. Please log in again to sync changes.");
+          setAuthError("Your session expired. Please log in again to continue.");
         }
         return;
       }
 
       if (session?.user) {
         wasAuthenticatedRef.current = true;
+        setIsSigningOut(false);
         setUser(session.user);
         setStatus("authenticated");
         setAuthError(null);
@@ -132,10 +135,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) return;
 
     manualSignOutRef.current = true;
+    setIsSigningOut(true);
     try {
       const { error } = await supabase.auth.signOut();
       if (error) {
         manualSignOutRef.current = false;
+        setIsSigningOut(false);
         setAuthError(error.message);
         return;
       }
@@ -145,10 +150,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus("unauthenticated");
       setSessionEpoch((n) => n + 1);
       setAuthError(null);
-      router.push(ROUTES.today);
+      router.replace(ROUTES.home);
       router.refresh();
     } catch {
       manualSignOutRef.current = false;
+      setIsSigningOut(false);
       setAuthError("Unable to log out right now. Please try again.");
     }
   }, [router]);
@@ -158,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setStatus(isSupabaseConfigured() ? "unauthenticated" : "unconfigured");
     setSessionEpoch((n) => n + 1);
-    setAuthError("Your session expired. Please log in again to sync changes.");
+    setAuthError("Your session expired. Please log in again to continue.");
   }, []);
 
   const clearAuthError = useCallback(() => {
@@ -171,6 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         displayName: deriveDisplayName(user),
         status,
+        isSigningOut,
         sessionEpoch,
         authError,
         signOut,

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button, Card, SelectDropdown } from "@/components/ui";
 import {
+  formatHistoryDayLabel,
   formatMinutesDuration,
-  formatTimeFromIso,
+  formatSessionTimeRange,
   getLocalDateKey,
   getWeekDays,
 } from "@/lib/date";
@@ -295,6 +296,23 @@ export function FocusTimer() {
   const weekSessions = sessions.filter((s) => weekSet.has(s.date));
   const weekMinutes = weekSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
 
+  const groupedHistory = sessions.reduce<
+    Array<{ date: string; totalMinutes: number; items: FocusSession[] }>
+  >((groups, session) => {
+    const existing = groups.find((g) => g.date === session.date);
+    if (existing) {
+      existing.items.push(session);
+      existing.totalMinutes += session.durationMinutes;
+    } else {
+      groups.push({
+        date: session.date,
+        totalMinutes: session.durationMinutes,
+        items: [session],
+      });
+    }
+    return groups;
+  }, []);
+
   const primaryActionLabel =
     status === "running" ? "Pause" : status === "paused" ? "Resume" : "Start";
   const primaryActionHandler =
@@ -474,19 +492,38 @@ export function FocusTimer() {
               your first session.
             </p>
           ) : (
-            <ul className={styles.historyList}>
-              {sessions.slice(0, 12).map((session) => (
-                <li key={session.id} className={styles.historyItem}>
-                  <span className={styles.historyDate}>
-                    {session.date === todayKey ? "Today" : session.date} ·{" "}
-                    {formatTimeFromIso(session.completedAt)}
-                  </span>
-                  <span className={styles.historyDuration}>
-                    {session.durationMinutes} min focus
-                  </span>
-                </li>
+            <div className={styles.historyGroups}>
+              {groupedHistory.map((group) => (
+                <div key={group.date} className={styles.historyDayGroup}>
+                  <div className={styles.historyDayHeader}>
+                    <span className={styles.historyDayTitle}>
+                      {formatHistoryDayLabel(group.date, todayKey)}
+                    </span>
+                    <span className={styles.historyDaySummary}>
+                      {group.items.length}{" "}
+                      {group.items.length === 1 ? "session" : "sessions"} ·{" "}
+                      {formatMinutesDuration(group.totalMinutes)}
+                    </span>
+                  </div>
+
+                  <ul className={styles.historyList}>
+                    {group.items.map((session) => (
+                      <li key={session.id} className={styles.historyItem}>
+                        <span className={styles.historyTimeRange}>
+                          {formatSessionTimeRange(
+                            session.completedAt,
+                            session.durationMinutes,
+                          )}
+                        </span>
+                        <span className={styles.historyDuration}>
+                          {session.durationMinutes} min focus
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </Card>
       </section>

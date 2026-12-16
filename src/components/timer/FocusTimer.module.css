@@ -205,11 +205,43 @@
   color: var(--color-ink-muted);
 }
 
+.historyGroups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.historyDayGroup {
+  border: 2px solid var(--color-black);
+  background-color: var(--color-white);
+}
+
+.historyDayHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--color-surface-cream);
+  border-bottom: 2px solid var(--color-black);
+}
+
+.historyDayTitle {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.historyDaySummary {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-ink-muted);
+}
+
 .historyList {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
 }
 
 .historyItem {
@@ -217,18 +249,18 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding-bottom: var(--space-2);
+  padding: 0.6rem 0.75rem;
   border-bottom: 2px solid var(--color-black);
   font-size: 0.9375rem;
 }
 
 .historyItem:last-child {
-  padding-bottom: 0;
   border-bottom: none;
 }
 
-.historyDate {
+.historyTimeRange {
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .historyDuration {

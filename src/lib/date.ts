@@ -173,8 +173,34 @@ export function formatTimeFromIso(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
-    hour12: false,
+    hour12: true,
   }).format(d);
+}
+
+export function formatSessionTimeRange(
+  completedAtIso: string,
+  durationMinutes: number,
+): string {
+  const end = new Date(completedAtIso);
+  if (Number.isNaN(end.getTime())) return "";
+  const start = new Date(end.getTime() - durationMinutes * 60_000);
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  return `${fmt.format(start)} – ${fmt.format(end)}`;
+}
+
+export function formatHistoryDayLabel(dateKey: string, todayKey: string): string {
+  if (dateKey === todayKey) return "Today";
+  const parsed = parseLocalDateKey(dateKey);
+  if (Number.isNaN(parsed.getTime())) return dateKey;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(parsed);
 }

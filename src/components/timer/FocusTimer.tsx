@@ -373,7 +373,9 @@ export function FocusTimer() {
         </div>
       ) : null}
 
-      <Card variant="white" shadow="lg" padding="lg" className={styles.timerCard}>
+      <div className={styles.contentLayout}>
+        <div className={styles.mainColumn}>
+          <Card variant="white" shadow="lg" padding="lg" className={styles.timerCard}>
         <p className={styles.sessionHeading}>
           {mode === "focus" ? "FOCUS SESSION" : "BREAK SESSION"}
         </p>
@@ -461,15 +463,16 @@ export function FocusTimer() {
               );
             })}
           </div>
-        </Card>
-      </div>
+            </Card>
+          </div>
+        </div>
 
-      <section aria-labelledby="session-history-heading" className={styles.historySection}>
-        <h2 id="session-history-heading" className={styles.historyHeading}>
-          SESSION HISTORY
-        </h2>
+        <section aria-labelledby="session-history-heading" className={styles.historySection}>
+          <h2 id="session-history-heading" className={styles.historyHeading}>
+            SESSION HISTORY
+          </h2>
 
-        <Card variant="white" shadow="none" padding="md">
+          <Card variant="white" shadow="none" padding="md" className={styles.historyCard}>
           {isLoadingRemote ? (
             <p className={styles.emptyHistory}>Loading focus history...</p>
           ) : sessions.length === 0 ? (
@@ -510,9 +513,10 @@ export function FocusTimer() {
                 </div>
               ))}
             </div>
-          )}
-        </Card>
-      </section>
+            )}
+          </Card>
+        </section>
+      </div>
     </div>
   );
 }

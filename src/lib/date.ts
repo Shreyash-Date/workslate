@@ -62,6 +62,32 @@ export function getMonthGridDays(date: Date): Date[] {
   return days;
 }
 
+/**
+ * Returns a Monday-first layout for a single month:
+ * leadingEmptySlots (0 = Mon .. 6 = Sun) and Date objects for each day 1..N.
+ */
+export function getMonthCalendarData(year: number, monthIndex: number): {
+  leadingEmptySlots: number;
+  days: Date[];
+  startKey: string;
+  endKey: string;
+} {
+  const firstOfMonth = new Date(year, monthIndex, 1);
+  const jsDay = firstOfMonth.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  const leadingEmptySlots = (jsDay + 6) % 7;
+  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
+  const days = Array.from(
+    { length: totalDays },
+    (_, idx) => new Date(year, monthIndex, idx + 1),
+  );
+  return {
+    leadingEmptySlots,
+    days,
+    startKey: getLocalDateKey(days[0]),
+    endKey: getLocalDateKey(days[days.length - 1]),
+  };
+}
+
 export function formatLocalWeekday(date: Date): string {
   return new Intl.DateTimeFormat("en-US", { weekday: "long" })
     .format(date)

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui";
 import { formatLocalLongDate, formatLocalWeekday, getLocalDateKey } from "@/lib/date";
 import { NOTE_COLORS } from "@/lib/storage";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { trackTaskFlush } from "@/lib/supabase/pendingTaskFlushes";
 import {
   deleteUserSubtask,
   deleteUserTask,
@@ -47,6 +48,10 @@ function getPreviousSortOrder(items: ReadonlyArray<{ sortOrder?: number }>): num
 function getNextSortOrder(items: ReadonlyArray<{ sortOrder?: number }>): number {
   if (items.length === 0) return 0;
   return Math.max(...items.map((item, idx) => item.sortOrder ?? idx)) + 1;
+}
+
+function sortTasksByOrder(items: TodayTask[]): TodayTask[] {
+  return [...items].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 }
 
 interface PendingDebouncedWrite {
@@ -151,7 +156,7 @@ export function TodayBoard() {
     if (!entry) return;
     window.clearTimeout(entry.timerId);
     pendingDebouncedRef.current.delete(key);
-    void entry.flush();
+    trackTaskFlush(entry.flush());
   }, []);
 
   const flushAllDebounced = useCallback(() => {
@@ -162,7 +167,7 @@ export function TodayBoard() {
     }
     pendingDebouncedRef.current.clear();
     for (const entry of entries) {
-      void entry.flush();
+      trackTaskFlush(entry.flush());
     }
   }, []);
 
@@ -218,7 +223,7 @@ export function TodayBoard() {
         const exists = prev.some((t) => t.id === taskId);
         return exists
           ? prev.map((t) => (t.id === taskId ? confirmedTask : t))
-          : [...prev, confirmedTask];
+          : sortTasksByOrder([...prev, confirmedTask]);
       }
       return prev.filter((t) => t.id !== taskId);
     });
@@ -251,6 +256,7 @@ export function TodayBoard() {
 
     const tracked = next.catch(() => undefined);
     taskWriteQueueRef.current.set(taskId, tracked);
+    trackTaskFlush(tracked);
     void tracked.finally(() => {
       if (taskWriteQueueRef.current.get(taskId) === tracked) {
         taskWriteQueueRef.current.delete(taskId);
@@ -276,6 +282,7 @@ export function TodayBoard() {
   const completedCount = tasks.filter((task) => task.completed).length;
 
   const handleAddTask = () => {
+    if (isLoadingRemote) return;
     const nextColor = NOTE_COLORS[tasks.length % NOTE_COLORS.length];
     const nextOrder = getPreviousSortOrder(tasks);
     const newTask: TodayTask = {
@@ -627,6 +634,7 @@ export function TodayBoard() {
           <Button
             variant="blue"
             size="icon"
+            disabled={isLoadingRemote}
             onClick={handleAddTask}
             aria-label="Add task"
             title="Add task"
@@ -664,6 +672,7 @@ export function TodayBoard() {
           <Button
             variant="blue"
             size="icon"
+            disabled={isLoadingRemote}
             onClick={handleAddTask}
             aria-label="Add task"
             title="Add task"

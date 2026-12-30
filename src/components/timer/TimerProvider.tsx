@@ -151,6 +151,12 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   const [schemaWarning, setSchemaWarning] = useState<string | null>(null);
 
   const completedGuardIdRef = useRef<string | null>(null);
+  const pendingLocalSessionsRef = useRef<Map<string, FocusSession>>(new Map());
+  const timerRef = useRef<PersistedTimerState>(timer);
+
+  useEffect(() => {
+    timerRef.current = timer;
+  }, [timer]);
 
   const persistFocusSession = useCallback(
     (logged: FocusSession) => {
@@ -159,6 +165,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
       if (!supabase) return;
 
       const taskSuffix = logged.taskTitle ? ` on "${logged.taskTitle}"` : "";
+      pendingLocalSessionsRef.current.set(logged.id, logged);
 
       setSessions((prev) => [
         logged,
@@ -192,6 +199,9 @@ export function TimerProvider({ children }: { children: ReactNode }) {
               retrySession: logged,
             });
           }
+        })
+        .finally(() => {
+          pendingLocalSessionsRef.current.delete(logged.id);
         });
     },
     [isSignedIn, user, handleSessionExpired],
@@ -207,7 +217,13 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     fetchUserFocusSessions(supabase, user.id)
       .then(({ sessions: rows, missingTaskColumns }) => {
         if (cancelled) return;
-        setSessions(rows);
+        const pending = Array.from(pendingLocalSessionsRef.current.values());
+        const remoteIds = new Set(rows.map((r) => r.id));
+        const merged = [
+          ...pending.filter((p) => !remoteIds.has(p.id)),
+          ...rows,
+        ];
+        setSessions(merged);
         setLoadedSessionKey(currentSessionKey);
         setSyncError(null);
         setSchemaWarning(
@@ -297,33 +313,35 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     const endTs = timer.endTimestamp;
 
     const tick = () => {
+      const current = timerRef.current;
       const diffMs = endTs - Date.now();
       const nextSeconds = Math.max(0, Math.ceil(diffMs / 1000));
 
       if (nextSeconds <= 0) {
-        const sessionId = timer.pendingSessionId ?? crypto.randomUUID();
+        const sessionId = current.pendingSessionId ?? crypto.randomUUID();
         if (completedGuardIdRef.current === sessionId) return;
         completedGuardIdRef.current = sessionId;
 
-        const finishedAt = new Date();
+        const finishedAt = new Date(endTs);
         const nextState: PersistedTimerState = {
-          ...timer,
+          ...current,
           status: "idle",
           remainingSeconds: 0,
           endTimestamp: null,
           pendingSessionId: null,
         };
+        timerRef.current = nextState;
         writePersistedTimer(user.id, nextState);
         setTimer(nextState);
 
-        if (timer.mode === "focus") {
+        if (current.mode === "focus") {
           persistFocusSession({
             id: sessionId,
             date: getLocalDateKey(finishedAt),
-            durationMinutes: timer.focusMinutes,
+            durationMinutes: current.focusMinutes,
             completedAt: finishedAt.toISOString(),
-            taskId: timer.selectedTaskId,
-            taskTitle: timer.selectedTaskTitle,
+            taskId: current.selectedTaskId,
+            taskTitle: current.selectedTaskTitle,
           });
         } else {
           setCompletionBanner("Break complete — ready for your next focus block.");
@@ -341,7 +359,14 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     tick();
     const interval = window.setInterval(tick, 250);
     return () => window.clearInterval(interval);
-  }, [isSignedIn, user, hydratedUserId, timer, persistFocusSession]);
+  }, [
+    isSignedIn,
+    user,
+    hydratedUserId,
+    timer.status,
+    timer.endTimestamp,
+    persistFocusSession,
+  ]);
 
   const commitTimer = useCallback(
     (updater: (prev: PersistedTimerState) => PersistedTimerState) => {
@@ -475,22 +500,24 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   const isLoadingSessions =
     authStatus === "loading" ||
     Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
+  const isTimerReady = Boolean(isSignedIn && user && hydratedUserId === user.id);
+  const activeTimer = isTimerReady ? timer : DEFAULT_TIMER_STATE;
 
   return (
     <TimerContext.Provider
       value={{
-        mode: timer.mode,
-        focusMinutes: timer.focusMinutes,
-        breakMinutes: timer.breakMinutes,
-        remainingSeconds: timer.remainingSeconds,
-        status: timer.status,
-        selectedTaskId: timer.selectedTaskId,
-        selectedTaskTitle: timer.selectedTaskTitle,
-        completionBanner,
-        sessions,
+        mode: activeTimer.mode,
+        focusMinutes: activeTimer.focusMinutes,
+        breakMinutes: activeTimer.breakMinutes,
+        remainingSeconds: activeTimer.remainingSeconds,
+        status: activeTimer.status,
+        selectedTaskId: activeTimer.selectedTaskId,
+        selectedTaskTitle: activeTimer.selectedTaskTitle,
+        completionBanner: isTimerReady ? completionBanner : null,
+        sessions: isLoadingSessions ? [] : sessions,
         isLoadingSessions,
-        syncError,
-        schemaWarning,
+        syncError: isTimerReady ? syncError : null,
+        schemaWarning: isTimerReady ? schemaWarning : null,
         setMode,
         setSessionLength,
         setSelectedTask,

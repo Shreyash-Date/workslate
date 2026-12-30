@@ -64,15 +64,18 @@ export function SelectDropdown<T extends string | number>({
     };
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // Prevent parent dialogs (e.g. EventModal) from also closing on Escape.
+        e.preventDefault();
+        e.stopImmediatePropagation();
         setOpen(false);
       }
     };
 
     window.addEventListener("mousedown", handleClickOutside);
-    window.addEventListener("keydown", handleEscape);
+    window.addEventListener("keydown", handleEscape, true);
     return () => {
       window.removeEventListener("mousedown", handleClickOutside);
-      window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("keydown", handleEscape, true);
     };
   }, [open]);
 

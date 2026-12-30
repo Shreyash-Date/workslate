@@ -114,6 +114,7 @@ export function CalendarBoard() {
   const dragSessionRef = useRef<DragSession | null>(null);
   const dragPreviewRef = useRef<DragPreview | null>(null);
   const suppressNextClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalDraft, setModalDraft] = useState<EventDraft | null>(null);
@@ -261,6 +262,14 @@ export function CalendarBoard() {
       }
     };
 
+    const handleTouchMove = (e: TouchEvent) => {
+      const session = dragSessionRef.current;
+      // Block native scrolling once a touch long-press drag is armed.
+      if (session?.requiresLongPress && session.longPressArmed) {
+        e.preventDefault();
+      }
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       const session = dragSessionRef.current;
       if (!session) return;
@@ -377,9 +386,13 @@ export function CalendarBoard() {
 
       if (session.hasMoved || session.longPressArmed) {
         suppressNextClickRef.current = true;
-        window.setTimeout(() => {
+        if (suppressClickTimerRef.current !== null) {
+          window.clearTimeout(suppressClickTimerRef.current);
+        }
+        suppressClickTimerRef.current = window.setTimeout(() => {
           suppressNextClickRef.current = false;
-        }, 0);
+          suppressClickTimerRef.current = null;
+        }, 400);
 
         if (
           commit &&
@@ -407,12 +420,18 @@ export function CalendarBoard() {
     };
 
     window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("touchmove", handleTouchMove, { passive: false });
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerCancel);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       clearLongPressTimer(dragSessionRef.current);
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
       window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
       window.removeEventListener("keydown", handleKeyDown);
@@ -489,7 +508,14 @@ export function CalendarBoard() {
   };
 
   const openEditEventModal = (event: CalendarEvent) => {
-    if (suppressNextClickRef.current) return;
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+      return;
+    }
     setModalDraft(eventToDraft(event));
     setModalOpen(true);
   };

@@ -480,6 +480,11 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .weekColumns .eventWrapper {
+    border-width: 2px;
+    box-shadow: none;
+  }
+
   .weekColumns .eventScrollBtn {
     padding: 0.15rem 0.2rem 0.35rem;
   }

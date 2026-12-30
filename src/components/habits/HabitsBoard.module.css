@@ -1,0 +1,431 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 100%;
+}
+
+.heading {
+  font-size: clamp(1.875rem, 4vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.warningBanner {
+  padding: var(--space-3);
+  background-color: var(--color-orange);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-sm);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.errorBanner {
+  padding: var(--space-3);
+  background-color: var(--color-red);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-md);
+  font-size: 0.875rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.bannerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.reloadErrorBtn {
+  padding: 0.2rem 0.6rem;
+  background-color: var(--color-yellow);
+  border: 2px solid var(--color-black);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dismissErrorBtn {
+  width: 1.75rem;
+  height: 1.75rem;
+  background-color: var(--color-white);
+  border: 2px solid var(--color-black);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.contentLayout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-6);
+  align-items: start;
+}
+
+/* Left yellow Habits panel */
+.habitsCard {
+  background-color: var(--color-yellow);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.panelTitle {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.addForm {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.addInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.85rem;
+  background-color: var(--color-white);
+  color: var(--color-ink);
+  border: 3px solid var(--color-black);
+  border-radius: var(--radius-none);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.addInput::placeholder {
+  color: var(--color-ink-muted);
+  font-weight: 500;
+}
+
+.addButton {
+  flex-shrink: 0;
+  min-height: 2.75rem;
+  padding: 0.55rem 1.25rem;
+  background-color: var(--color-black);
+  color: var(--color-white);
+  border: 3px solid var(--color-black);
+  border-radius: var(--radius-none);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 90ms ease;
+}
+
+.addButton:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+}
+
+.addButton:active:not(:disabled) {
+  transform: translate(1px, 1px);
+}
+
+.addButton:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.emptyState {
+  padding: var(--space-4) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.emptyTitle {
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.emptyHint {
+  font-size: 0.9375rem;
+  color: var(--color-ink);
+}
+
+.habitList {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  border: 3px solid var(--color-black);
+  background-color: var(--color-surface-cream);
+}
+
+.habitRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0.7rem 0.85rem;
+  border-bottom: 3px solid var(--color-black);
+}
+
+.habitRow:last-child {
+  border-bottom: none;
+}
+
+.habitToggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  padding: 0.15rem 0;
+}
+
+.circle {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background-color: var(--color-white);
+  border: 2.5px solid var(--color-black);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-white);
+}
+
+.circleDone {
+  background-color: var(--color-black);
+}
+
+.habitTitle {
+  font-size: 0.975rem;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.deleteBtn {
+  width: 1.875rem;
+  height: 1.875rem;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--color-white);
+  color: var(--color-ink);
+  border: 2.5px solid var(--color-black);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.deleteBtn:hover {
+  background-color: var(--color-red);
+}
+
+.habitsFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-top: var(--space-1);
+}
+
+.progressText {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.allCompleteBadge {
+  padding: 0.25rem 0.7rem;
+  background-color: var(--color-green);
+  color: var(--color-ink);
+  border: 2.5px solid var(--color-black);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+/* Right white Monthly Activity card */
+.calendarCard {
+  background-color: var(--color-white);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.calendarHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.calendarTitleWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.calendarTitle {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.calendarSubtitle {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+}
+
+.monthNav {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-shrink: 0;
+}
+
+.monthNavBtn {
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.6rem;
+}
+
+.monthTodayBtn {
+  min-height: 2.25rem;
+  padding: 0.3rem 0.75rem;
+}
+
+.weekdaysRow {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.375rem;
+  text-align: center;
+}
+
+.weekdayLabel {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--color-black);
+  letter-spacing: 0.04em;
+  -webkit-text-stroke: 0.35px currentColor;
+}
+
+.weekdaySunday {
+  color: #d32f2f;
+}
+
+.calendarGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+
+.emptySlot {
+  aspect-ratio: 1 / 1;
+}
+
+.dayTile {
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--color-black);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.dayNumber {
+  line-height: 1;
+}
+
+.level0 {
+  background-color: #fffbeb;
+}
+
+.level1 {
+  background-color: #fff59d;
+}
+
+.level2 {
+  background-color: #fff176;
+}
+
+.level3 {
+  background-color: #ffee58;
+}
+
+.level4 {
+  background-color: #ffeb3b;
+}
+
+.dayFuture {
+  background-color: #efe9d6;
+  border-color: #a39d8c;
+  color: #8a8474;
+}
+
+.dayToday {
+  border: 3.5px solid var(--color-black);
+  color: var(--color-ink);
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.legendLabel {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+}
+
+.legendSwatches {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.legendSwatch {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid var(--color-black);
+  display: inline-block;
+}
+
+@media (min-width: 900px) {
+  .contentLayout {
+    grid-template-columns: minmax(0, 1.35fr) minmax(21.5rem, 1fr);
+  }
+}
+
+@media (min-width: 640px) {
+  .habitsCard,
+  .calendarCard {
+    padding: var(--space-6);
+  }
+
+  .weekdaysRow,
+  .calendarGrid {
+    gap: 0.5rem;
+  }
+}

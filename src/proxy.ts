@@ -4,7 +4,12 @@ import { ROUTES } from "@/lib/routes";
 import { getSupabaseConfig } from "@/lib/supabaseConfig";
 import type { Database } from "@/lib/supabase/database.types";
 
-const PRIVATE_PREFIXES = [ROUTES.today, ROUTES.calendar, ROUTES.timer] as const;
+const PRIVATE_PREFIXES = [
+  ROUTES.today,
+  ROUTES.calendar,
+  ROUTES.habits,
+  ROUTES.timer,
+] as const;
 
 function isPrivateRoute(pathname: string): boolean {
   return PRIVATE_PREFIXES.some(

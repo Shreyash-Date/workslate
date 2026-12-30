@@ -51,3 +51,17 @@ export interface FocusSession {
   /** Snapshot of the assigned todo task heading when the session ran. */
   taskTitle?: string | null;
 }
+
+export interface Habit {
+  id: string;
+  title: string;
+  sortOrder?: number;
+  /** Local YYYY-MM-DD creation date so new habits don't lower past days' scores. */
+  createdDate?: string;
+}
+
+export interface HabitLog {
+  habitId: string;
+  /** Local date key in YYYY-MM-DD format. */
+  date: string;
+}

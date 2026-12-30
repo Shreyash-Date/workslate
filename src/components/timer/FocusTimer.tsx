@@ -14,6 +14,7 @@ import {
 } from "@/lib/date";
 import { ROUTES } from "@/lib/routes";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { awaitPendingTaskFlushes } from "@/lib/supabase/pendingTaskFlushes";
 import { fetchUserTaskHeadings } from "@/lib/supabase/repositories";
 import type { FocusSession, TaskHeading } from "@/lib/types";
 import { useIsMounted } from "@/lib/useLocalStore";
@@ -75,16 +76,19 @@ export function FocusTimer() {
 
     let cancelled = false;
     const loadHeadings = () => {
-      fetchUserTaskHeadings(supabase, user.id)
-        .then((headings) => {
-          if (cancelled) return;
-          setTaskHeadings(headings);
-          setLoadedTasksKey(currentTasksKey);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setLoadedTasksKey(currentTasksKey);
-        });
+      void awaitPendingTaskFlushes().then(() => {
+        if (cancelled) return;
+        fetchUserTaskHeadings(supabase, user.id)
+          .then((headings) => {
+            if (cancelled) return;
+            setTaskHeadings(headings);
+            setLoadedTasksKey(currentTasksKey);
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setLoadedTasksKey(currentTasksKey);
+          });
+      });
     };
 
     loadHeadings();

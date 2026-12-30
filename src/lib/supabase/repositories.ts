@@ -1,9 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getLocalDateKey } from "@/lib/date";
 import { getInitialTasks } from "@/lib/storage";
 import type { Database } from "@/lib/supabase/database.types";
 import type {
   CalendarEvent,
   FocusSession,
+  Habit,
+  HabitLog,
   NoteColor,
   Subtask,
   TaskHeading,
@@ -382,6 +385,10 @@ export async function insertUserFocusSession(
   });
 
   if (error) {
+    // Another tab already inserted this exact session ID.
+    if (error.code === "23505") {
+      return { missingTaskColumns: false };
+    }
     if (isMissingTaskColumnsError(error)) {
       const { error: legacyError } = await supabase.from("focus_sessions").insert({
         id: session.id,
@@ -390,7 +397,7 @@ export async function insertUserFocusSession(
         duration_minutes: session.durationMinutes,
         completed_at: session.completedAt,
       });
-      if (legacyError) throw legacyError;
+      if (legacyError && legacyError.code !== "23505") throw legacyError;
       return { missingTaskColumns: true };
     }
     // If the assigned task was deleted before the session finished, keep the title snapshot.
@@ -404,11 +411,138 @@ export async function insertUserFocusSession(
         task_id: null,
         task_title: session.taskTitle ?? null,
       });
-      if (detachedError) throw detachedError;
+      if (detachedError && detachedError.code !== "23505") throw detachedError;
       return { missingTaskColumns: false };
     }
     throw error;
   }
 
   return { missingTaskColumns: false };
+}
+
+export function isMissingHabitsTableError(error: {
+  code?: string;
+  message?: string;
+} | null): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "PGRST205") return true;
+  const msg = (error.message ?? "").toLowerCase();
+  return msg.includes("public.habits") || msg.includes("public.habit_logs");
+}
+
+/** Habit queries & mutations */
+export async function fetchUserHabits(
+  supabase: Client,
+  userId: string,
+): Promise<Habit[]> {
+  const { data, error } = await supabase
+    .from("habits")
+    .select("id, title, sort_order, created_at")
+    .eq("user_id", userId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    title: row.title,
+    sortOrder: row.sort_order,
+    createdDate: row.created_at ? getLocalDateKey(new Date(row.created_at)) : undefined,
+  }));
+}
+
+export async function insertUserHabit(
+  supabase: Client,
+  userId: string,
+  habit: Habit,
+  sortOrder: number,
+): Promise<void> {
+  const { error } = await supabase.from("habits").insert({
+    id: habit.id,
+    user_id: userId,
+    title: habit.title,
+    sort_order: sortOrder,
+  });
+  if (error) throw error;
+}
+
+export async function deleteUserHabit(
+  supabase: Client,
+  userId: string,
+  habitId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("habits")
+    .delete()
+    .eq("id", habitId)
+    .eq("user_id", userId);
+  if (error) throw error;
+}
+
+export async function fetchUserHabitLogs(
+  supabase: Client,
+  userId: string,
+  startDate: string,
+  endDate: string,
+): Promise<HabitLog[]> {
+  const { data, error } = await supabase
+    .from("habit_logs")
+    .select("habit_id, log_date")
+    .eq("user_id", userId)
+    .gte("log_date", startDate)
+    .lte("log_date", endDate);
+
+  if (error) throw error;
+
+  return (data ?? []).map((row) => ({
+    habitId: row.habit_id,
+    date: row.log_date,
+  }));
+}
+
+export async function fetchUserHabitLogsForDate(
+  supabase: Client,
+  userId: string,
+  dateKey: string,
+): Promise<string[]> {
+  const { data, error } = await supabase
+    .from("habit_logs")
+    .select("habit_id")
+    .eq("user_id", userId)
+    .eq("log_date", dateKey);
+
+  if (error) throw error;
+
+  return (data ?? []).map((row) => row.habit_id);
+}
+
+export async function setUserHabitCompleted(
+  supabase: Client,
+  userId: string,
+  habitId: string,
+  dateKey: string,
+  completed: boolean,
+): Promise<void> {
+  if (completed) {
+    const { error } = await supabase
+      .from("habit_logs")
+      .upsert(
+        {
+          habit_id: habitId,
+          user_id: userId,
+          log_date: dateKey,
+        },
+        { onConflict: "habit_id,log_date", ignoreDuplicates: true },
+      );
+    if (error) throw error;
+  } else {
+    const { error } = await supabase
+      .from("habit_logs")
+      .delete()
+      .eq("user_id", userId)
+      .eq("habit_id", habitId)
+      .eq("log_date", dateKey);
+    if (error) throw error;
+  }
 }

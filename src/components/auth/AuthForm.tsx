@@ -21,12 +21,27 @@ type AuthStatus =
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const CALLBACK_ERROR_MESSAGES: Record<string, string> = {
+  oauth_error: "Google sign-in could not be completed. Please try again.",
+  auth_config: "Authentication is not configured yet.",
+  exchange_failed: "Your sign-in link expired or is invalid. Please try again.",
+  missing_code: "Missing authentication code. Please sign in again.",
+};
+
+function getCallbackErrorMessage(rawCode: string | null): string | null {
+  if (!rawCode) return null;
+  return (
+    CALLBACK_ERROR_MESSAGES[rawCode] ??
+    "Authentication could not be completed. Please try again."
+  );
+}
+
 /** Reusable Log in / Sign up form wired to Supabase Email + Google Identity Auth. */
 export function AuthForm({ mode }: AuthFormProps) {
   const isSignup = mode === "signup";
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackError = searchParams.get("error");
+  const callbackError = getCallbackErrorMessage(searchParams.get("error"));
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");

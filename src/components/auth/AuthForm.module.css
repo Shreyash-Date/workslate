@@ -86,12 +86,6 @@
   background-color: var(--color-green);
 }
 
-.demoLink {
-  align-self: flex-start;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .switchRow {
   margin-top: var(--space-6);
   font-size: 0.875rem;

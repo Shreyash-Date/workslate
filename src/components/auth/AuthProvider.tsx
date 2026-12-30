@@ -1,7 +1,7 @@
 "use client";
 
 import type { User } from "@supabase/supabase-js";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -50,6 +50,7 @@ function deriveDisplayName(user: User | null): string | null {
 /** Provides reactive Supabase auth state across navigation and feature workspaces. */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<User | null>(null);
   const [status, setStatus] = useState<AuthStatus>(() =>
     isSupabaseConfigured() ? "loading" : "unconfigured",
@@ -60,6 +61,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const wasAuthenticatedRef = useRef(false);
   const manualSignOutRef = useRef(false);
+
+  // Clear signing-out state once navigation reaches a public route.
+  useEffect(() => {
+    const onPublicRoute =
+      pathname === ROUTES.home ||
+      pathname === ROUTES.login ||
+      pathname === ROUTES.signup;
+    if (!onPublicRoute) return;
+    const timeoutId = window.setTimeout(() => {
+      setIsSigningOut(false);
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [pathname]);
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient();

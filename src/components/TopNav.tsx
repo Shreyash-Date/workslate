@@ -4,11 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { Button, LinkButton } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { PRIMARY_NAV_ITEMS, ROUTES } from "@/lib/routes";
 import styles from "./TopNav.module.css";
 
-/** Shared WorkSlate top navigation with signed-in profile control and signed-out auth actions. */
+/** Shared WorkSlate top navigation for authenticated app routes. */
 export function TopNav() {
   const pathname = usePathname();
   const { user, displayName, status, authError, signOut, clearAuthError } = useAuth();
@@ -105,29 +105,7 @@ export function TopNav() {
                 </div>
               ) : null}
             </div>
-          ) : (
-            <>
-              <LinkButton
-                href={ROUTES.login}
-                variant="flat"
-                size="sm"
-                active={isRouteActive(ROUTES.login)}
-                aria-current={isRouteActive(ROUTES.login) ? "page" : undefined}
-                className={styles.accountButton}
-              >
-                Log in
-              </LinkButton>
-              <LinkButton
-                href={ROUTES.signup}
-                variant="primary"
-                size="sm"
-                aria-current={isRouteActive(ROUTES.signup) ? "page" : undefined}
-                className={styles.accountButton}
-              >
-                Sign up
-              </LinkButton>
-            </>
-          )}
+          ) : null}
         </div>
       </div>
 

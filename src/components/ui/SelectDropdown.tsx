@@ -46,6 +46,7 @@ export function SelectDropdown<T extends string | number>({
     ),
   );
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const selectedIndex = Math.max(
     0,
@@ -74,6 +75,14 @@ export function SelectDropdown<T extends string | number>({
       window.removeEventListener("keydown", handleEscape);
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    optionRefs.current[highlightedIndex]?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [open, highlightedIndex]);
 
   const toggleOpen = () => {
     setOpen((prev) => {
@@ -157,6 +166,9 @@ export function SelectDropdown<T extends string | number>({
             return (
               <li key={String(opt.value)} role="none">
                 <button
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="option"
                   aria-selected={isSelected}

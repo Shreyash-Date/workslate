@@ -99,10 +99,12 @@ export async function loadOrSeedUserTasks(
           category: starter.category,
           color: starter.color,
           completed: starter.completed,
+          sortOrder: 0,
           subtasks: subtaskRows.map((s) => ({
             id: s.id,
             title: s.title,
             completed: s.completed,
+            sortOrder: s.sort_order,
           })),
         },
       ];
@@ -127,6 +129,7 @@ export async function loadOrSeedUserTasks(
       id: row.id,
       title: row.title,
       completed: row.completed,
+      sortOrder: row.sort_order,
     });
     subtasksByTask.set(row.task_id, list);
   }
@@ -137,6 +140,7 @@ export async function loadOrSeedUserTasks(
     category: row.category,
     color: row.color as NoteColor,
     completed: row.completed,
+    sortOrder: row.sort_order,
     subtasks: subtasksByTask.get(row.id) ?? [],
   }));
 }

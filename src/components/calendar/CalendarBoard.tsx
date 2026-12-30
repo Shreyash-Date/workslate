@@ -82,9 +82,13 @@ interface DragSession {
   mode: "move" | "resize";
   startClientX: number;
   startClientY: number;
+  startScrollTop: number;
   origStartMin: number;
   origEndMin: number;
   hasMoved: boolean;
+  requiresLongPress: boolean;
+  longPressArmed: boolean;
+  longPressTimerId: number | null;
   weekGridEl: HTMLDivElement | null;
   weekDateKeys: string[];
 }
@@ -112,9 +116,7 @@ export function CalendarBoard() {
   const suppressNextClickRef = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalDraft, setModalDraft] = useState<EventDraft>(() =>
-    buildDefaultDraft("2026-01-01"),
-  );
+  const [modalDraft, setModalDraft] = useState<EventDraft | null>(null);
 
   // Keep Today highlight and default view aligned when crossing local midnight.
   useEffect(() => {
@@ -213,13 +215,27 @@ export function CalendarBoard() {
           confirmedEventsRef.current = applyOptimistic(confirmedEventsRef.current);
         })
         .catch((err) => {
-          setRemoteEvents(confirmedEventsRef.current);
+          // Roll back only this event so unrelated in-flight edits stay intact.
+          const confirmedEvent = confirmedEventsRef.current.find(
+            (evt) => evt.id === savedEvent.id,
+          );
+          setRemoteEvents((prev) => {
+            if (confirmedEvent) {
+              const exists = prev.some((evt) => evt.id === savedEvent.id);
+              return exists
+                ? prev.map((evt) =>
+                    evt.id === savedEvent.id ? confirmedEvent : evt,
+                  )
+                : [...prev, confirmedEvent];
+            }
+            return prev.filter((evt) => evt.id !== savedEvent.id);
+          });
           if (isAuthExpiredError(err as { code?: string; message?: string })) {
             handleSessionExpired();
           } else {
             setSyncError({
               message:
-                "Could not save calendar event to Supabase. Changes were reverted.",
+                "Could not save calendar event to Supabase. Reverted that event.",
               retryAction: { kind: "save", event: savedEvent, isEdit },
             });
           }
@@ -238,12 +254,46 @@ export function CalendarBoard() {
 
   // Global pointer drag/resize lifecycle for Google-Calendar-style time adjustment.
   useEffect(() => {
+    const clearLongPressTimer = (session: DragSession | null) => {
+      if (session?.longPressTimerId !== null && session?.longPressTimerId !== undefined) {
+        window.clearTimeout(session.longPressTimerId);
+        session.longPressTimerId = null;
+      }
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       const session = dragSessionRef.current;
       if (!session) return;
 
       const dx = e.clientX - session.startClientX;
-      const dy = e.clientY - session.startClientY;
+      const scrollContainer = scheduleScrollRef.current;
+
+      // On touch move drags, moving early yields to native calendar scrolling.
+      if (session.requiresLongPress && !session.longPressArmed) {
+        if (Math.hypot(dx, e.clientY - session.startClientY) > 6) {
+          clearLongPressTimer(session);
+          dragSessionRef.current = null;
+        }
+        return;
+      }
+
+      if (scrollContainer && (session.hasMoved || session.longPressArmed)) {
+        const bounds = scrollContainer.getBoundingClientRect();
+        const edgeThreshold = 48;
+        const maxStep = 14;
+        if (e.clientY < bounds.top + edgeThreshold) {
+          const ratio = Math.min(1, (bounds.top + edgeThreshold - e.clientY) / edgeThreshold);
+          scrollContainer.scrollTop = Math.max(0, scrollContainer.scrollTop - Math.ceil(maxStep * ratio));
+        } else if (e.clientY > bounds.bottom - edgeThreshold) {
+          const ratio = Math.min(1, (e.clientY - (bounds.bottom - edgeThreshold)) / edgeThreshold);
+          scrollContainer.scrollTop += Math.ceil(maxStep * ratio);
+        }
+      }
+
+      const scrollDelta = scrollContainer
+        ? scrollContainer.scrollTop - session.startScrollTop
+        : 0;
+      const dy = e.clientY - session.startClientY + scrollDelta;
 
       if (!session.hasMoved) {
         if (Math.hypot(dx, dy) < 5) return;
@@ -317,6 +367,7 @@ export function CalendarBoard() {
 
     const finishDrag = (commit: boolean) => {
       const session = dragSessionRef.current;
+      clearLongPressTimer(session);
       const preview = dragPreviewRef.current;
       dragSessionRef.current = null;
       dragPreviewRef.current = null;
@@ -324,7 +375,7 @@ export function CalendarBoard() {
 
       if (!session) return;
 
-      if (session.hasMoved) {
+      if (session.hasMoved || session.longPressArmed) {
         suppressNextClickRef.current = true;
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
@@ -360,6 +411,7 @@ export function CalendarBoard() {
     window.addEventListener("pointercancel", handlePointerCancel);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
+      clearLongPressTimer(dragSessionRef.current);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
@@ -378,17 +430,40 @@ export function CalendarBoard() {
       e.preventDefault();
     }
 
-    dragSessionRef.current = {
+    const requiresLongPress = mode === "move" && e.pointerType === "touch";
+    const session: DragSession = {
       event,
       mode,
       startClientX: e.clientX,
       startClientY: e.clientY,
+      startScrollTop: scheduleScrollRef.current?.scrollTop ?? 0,
       origStartMin: parseTimeToMinutes(event.startTime),
       origEndMin: parseTimeToMinutes(event.endTime),
       hasMoved: false,
+      requiresLongPress,
+      longPressArmed: !requiresLongPress,
+      longPressTimerId: null,
       weekGridEl: view === "week" ? weekColumnsRef.current : null,
       weekDateKeys: weekDays.map((d) => getLocalDateKey(d)),
     };
+
+    if (requiresLongPress) {
+      session.longPressTimerId = window.setTimeout(() => {
+        if (dragSessionRef.current !== session) return;
+        session.longPressArmed = true;
+        session.longPressTimerId = null;
+        const preview: DragPreview = {
+          eventId: event.id,
+          date: event.date,
+          startTime: event.startTime,
+          endTime: event.endTime,
+        };
+        dragPreviewRef.current = preview;
+        setDragPreview(preview);
+      }, 250);
+    }
+
+    dragSessionRef.current = session;
   };
 
   const handlePrev = () => {
@@ -453,13 +528,23 @@ export function CalendarBoard() {
         );
       })
       .catch((err) => {
-        setRemoteEvents(confirmedEventsRef.current);
+        // Restore only the deleted event if the delete fails.
+        const confirmedEvent = confirmedEventsRef.current.find(
+          (evt) => evt.id === eventId,
+        );
+        if (confirmedEvent) {
+          setRemoteEvents((prev) =>
+            prev.some((evt) => evt.id === eventId)
+              ? prev
+              : [...prev, confirmedEvent],
+          );
+        }
         if (isAuthExpiredError(err as { code?: string; message?: string })) {
           handleSessionExpired();
         } else {
           setSyncError({
             message:
-              "Could not delete calendar event from Supabase. Changes were reverted.",
+              "Could not delete calendar event from Supabase. Restored that event.",
             retryAction: { kind: "delete", eventId },
           });
         }
@@ -819,7 +904,7 @@ export function CalendarBoard() {
         </div>
       )}
 
-      {modalOpen ? (
+      {modalOpen && modalDraft ? (
         <EventModal
           key={modalDraft.id ?? `new-${modalDraft.date}-${modalDraft.startTime}`}
           initialDraft={modalDraft}

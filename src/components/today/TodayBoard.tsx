@@ -39,6 +39,11 @@ function getNoteTiltDeg(taskId: string): number {
   return NOTE_TILT_ANGLES[(hash >>> 0) % NOTE_TILT_ANGLES.length];
 }
 
+function getNextSortOrder(items: ReadonlyArray<{ sortOrder?: number }>): number {
+  if (items.length === 0) return 0;
+  return Math.max(...items.map((item, idx) => item.sortOrder ?? idx)) + 1;
+}
+
 interface PendingDebouncedWrite {
   timerId: number;
   taskId: string;
@@ -146,6 +151,13 @@ export function TodayBoard() {
     }
   }, []);
 
+  const cancelDebouncedKey = useCallback((key: string) => {
+    const entry = pendingDebouncedRef.current.get(key);
+    if (!entry) return;
+    window.clearTimeout(entry.timerId);
+    pendingDebouncedRef.current.delete(key);
+  }, []);
+
   const cancelDebouncedForTask = useCallback((taskId: string) => {
     for (const [key, entry] of pendingDebouncedRef.current.entries()) {
       if (entry.taskId === taskId) {
@@ -179,12 +191,27 @@ export function TodayBoard() {
     authStatus === "loading" ||
     Boolean(isSignedIn && currentSessionKey && loadedSessionKey !== currentSessionKey);
 
-  const handleSupabaseWriteFailure = (err: unknown, fallbackMessage: string) => {
-    setTasks(confirmedTasksRef.current);
+  const handleSupabaseWriteFailure = (
+    taskId: string,
+    err: unknown,
+    fallbackMessage: string,
+  ) => {
+    // Roll back only the failed task so unrelated in-flight edits stay intact.
+    const confirmedTask = confirmedTasksRef.current.find((t) => t.id === taskId);
+    setTasks((prev) => {
+      if (confirmedTask) {
+        const exists = prev.some((t) => t.id === taskId);
+        return exists
+          ? prev.map((t) => (t.id === taskId ? confirmedTask : t))
+          : [...prev, confirmedTask];
+      }
+      return prev.filter((t) => t.id !== taskId);
+    });
+
     if (isAuthExpiredError(err as { code?: string; message?: string })) {
       handleSessionExpired();
     } else {
-      setSyncError(`${fallbackMessage} Reverted to your last saved state.`);
+      setSyncError(`${fallbackMessage} Reverted that task to its last saved state.`);
     }
   };
 
@@ -203,7 +230,7 @@ export function TodayBoard() {
         confirmedTasksRef.current = onSuccessSnapshot();
       })
       .catch((err: unknown) => {
-        handleSupabaseWriteFailure(err, errorMessage);
+        handleSupabaseWriteFailure(taskId, err, errorMessage);
         throw err;
       });
 
@@ -235,15 +262,16 @@ export function TodayBoard() {
 
   const handleAddTask = () => {
     const nextColor = NOTE_COLORS[tasks.length % NOTE_COLORS.length];
+    const nextOrder = getNextSortOrder(tasks);
     const newTask: TodayTask = {
       id: crypto.randomUUID(),
       title: "New study task",
       category: "GENERAL",
       color: nextColor,
       completed: false,
+      sortOrder: nextOrder,
       subtasks: [],
     };
-    const nextOrder = tasks.length;
     const optimisticSnapshot = [...tasks, newTask];
     setTasks(() => optimisticSnapshot);
     setSyncError(null);
@@ -459,8 +487,7 @@ export function TodayBoard() {
   };
 
   const handleRemoveSubtask = (task: TodayTask, subtaskId: string) => {
-    flushDebouncedKey(`sub-title-${subtaskId}`);
-    pendingDebouncedRef.current.delete(`sub-title-${subtaskId}`);
+    cancelDebouncedKey(`sub-title-${subtaskId}`);
 
     const nextSubtasks = task.subtasks.filter((sub) => sub.id !== subtaskId);
     const nextCompleted =
@@ -506,12 +533,13 @@ export function TodayBoard() {
     const draft = (newSubtaskDrafts[task.id] ?? "").trim();
     if (!draft) return;
 
+    const nextOrder = getNextSortOrder(task.subtasks);
     const newSub = {
       id: crypto.randomUUID(),
       title: draft,
       completed: false,
+      sortOrder: nextOrder,
     };
-    const nextOrder = task.subtasks.length;
 
     updateTaskLocal(task.id, (t) => ({
       ...t,

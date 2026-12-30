@@ -4,6 +4,7 @@ export interface Subtask {
   id: string;
   title: string;
   completed: boolean;
+  sortOrder?: number;
 }
 
 export interface TodayTask {
@@ -12,6 +13,7 @@ export interface TodayTask {
   category: string;
   color: NoteColor;
   completed: boolean;
+  sortOrder?: number;
   subtasks: Subtask[];
 }
 

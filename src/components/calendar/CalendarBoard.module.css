@@ -248,7 +248,7 @@
   box-shadow: var(--shadow-black-sm);
   display: flex;
   flex-direction: column;
-  touch-action: none;
+  touch-action: pan-y pan-x;
   user-select: none;
 }
 
@@ -261,6 +261,7 @@
 .eventDragging {
   z-index: 20;
   opacity: 0.92;
+  touch-action: none;
   box-shadow: var(--shadow-black-lg);
 }
 
@@ -295,6 +296,7 @@
   height: 7px;
   flex-shrink: 0;
   cursor: ns-resize;
+  touch-action: none;
   background: transparent;
 }
 

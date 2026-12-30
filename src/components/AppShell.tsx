@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { ROUTES } from "@/lib/routes";
+import { TimerProvider } from "@/components/timer/TimerProvider";
 import { TopNav } from "./TopNav";
 import styles from "./AppShell.module.css";
 
@@ -37,14 +38,16 @@ export function AppShell({ children, centered = false }: AppShellProps) {
   }
 
   return (
-    <div className={styles.shell}>
-      <TopNav />
-      <main
-        id="main-content"
-        className={`${styles.main} ${centered ? styles.centered : ""}`}
-      >
-        {children}
-      </main>
-    </div>
+    <TimerProvider>
+      <div className={styles.shell}>
+        <TopNav />
+        <main
+          id="main-content"
+          className={`${styles.main} ${centered ? styles.centered : ""}`}
+        >
+          {children}
+        </main>
+      </div>
+    </TimerProvider>
   );
 }

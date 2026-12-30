@@ -59,11 +59,6 @@
   gap: var(--space-2);
 }
 
-.accountButton {
-  padding: 0.45rem 0.75rem;
-  font-size: 0.875rem;
-}
-
 .loadingPill {
   display: inline-flex;
   align-items: center;
@@ -194,7 +189,6 @@
   }
 
   .navTab,
-  .accountButton,
   .profileControl {
     padding: 0.55rem 1.05rem;
     font-size: 0.9375rem;

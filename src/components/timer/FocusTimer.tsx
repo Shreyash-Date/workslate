@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useTimer } from "@/components/timer/TimerProvider";
@@ -11,7 +12,10 @@ import {
   getLocalDateKey,
   getWeekDays,
 } from "@/lib/date";
-import type { FocusSession } from "@/lib/types";
+import { ROUTES } from "@/lib/routes";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { fetchUserTaskHeadings } from "@/lib/supabase/repositories";
+import type { FocusSession, TaskHeading } from "@/lib/types";
 import { useIsMounted } from "@/lib/useLocalStore";
 import styles from "./FocusTimer.module.css";
 
@@ -29,7 +33,8 @@ function formatCountdown(totalSeconds: number): string {
 /** Interactive Focus/Break countdown timer UI backed by TimerProvider for cross-route persistence. */
 export function FocusTimer() {
   const mounted = useIsMounted();
-  const { user, status: authStatus } = useAuth();
+  const pathname = usePathname();
+  const { user, status: authStatus, sessionEpoch } = useAuth();
   const isSignedIn = authStatus === "authenticated" && Boolean(user);
 
   const {
@@ -38,12 +43,16 @@ export function FocusTimer() {
     breakMinutes,
     remainingSeconds,
     status,
+    selectedTaskId,
+    selectedTaskTitle,
     completionBanner,
     sessions,
     isLoadingSessions,
     syncError,
+    schemaWarning,
     setMode,
     setSessionLength,
+    setSelectedTask,
     start,
     pause,
     resume,
@@ -53,6 +62,38 @@ export function FocusTimer() {
   } = useTimer();
 
   const [tickDate, setTickDate] = useState<Date | null>(null);
+  const [taskHeadings, setTaskHeadings] = useState<TaskHeading[]>([]);
+  const [loadedTasksKey, setLoadedTasksKey] = useState<string | null>(null);
+  const currentTasksKey = user ? `${user.id}:${sessionEpoch}` : null;
+
+  // Keep task headings fresh when entering /timer (including back from /today).
+  useEffect(() => {
+    if (!isSignedIn || !user || !currentTasksKey) return;
+    if (pathname !== ROUTES.timer) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    const loadHeadings = () => {
+      fetchUserTaskHeadings(supabase, user.id)
+        .then((headings) => {
+          if (cancelled) return;
+          setTaskHeadings(headings);
+          setLoadedTasksKey(currentTasksKey);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setLoadedTasksKey(currentTasksKey);
+        });
+    };
+
+    loadHeadings();
+    window.addEventListener("focus", loadHeadings);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", loadHeadings);
+    };
+  }, [isSignedIn, user, currentTasksKey, pathname]);
 
   // Roll Today / This Week summaries cleanly across local midnight.
   useEffect(() => {
@@ -104,8 +145,58 @@ export function FocusTimer() {
 
   const primaryActionLabel =
     status === "running" ? "Pause" : status === "paused" ? "Resume" : "Start";
-  const primaryActionHandler =
-    status === "running" ? pause : status === "paused" ? resume : start;
+
+  const matchedTask = selectedTaskId
+    ? taskHeadings.find((t) => t.id === selectedTaskId)
+    : undefined;
+  const tasksLoaded = Boolean(currentTasksKey && loadedTasksKey === currentTasksKey);
+
+  const primaryActionHandler = () => {
+    if (status === "running") {
+      pause();
+    } else if (status === "paused") {
+      resume();
+    } else {
+      if (tasksLoaded && selectedTaskId && !matchedTask) {
+        setSelectedTask(null, null);
+      } else if (matchedTask && matchedTask.title !== selectedTaskTitle) {
+        setSelectedTask(matchedTask.id, matchedTask.title);
+      }
+      start();
+    }
+  };
+
+  // Build dropdown options from todo card headings only (no subtasks).
+  const taskOptions = [
+    { value: "", label: "No task" },
+    ...taskHeadings.map((task) => ({ value: task.id, label: task.title })),
+  ];
+  if (
+    selectedTaskId &&
+    selectedTaskTitle &&
+    !matchedTask &&
+    (!tasksLoaded || status !== "idle")
+  ) {
+    taskOptions.push({ value: selectedTaskId, label: selectedTaskTitle });
+  }
+
+  const effectiveSelectedTaskId =
+    selectedTaskId &&
+    (matchedTask || !tasksLoaded || status !== "idle")
+      ? selectedTaskId
+      : "";
+
+  const handleTaskChange = (nextId: string) => {
+    if (!nextId) {
+      setSelectedTask(null, null);
+      return;
+    }
+    const found = taskHeadings.find((t) => t.id === nextId);
+    setSelectedTask(
+      nextId,
+      found?.title ?? (nextId === selectedTaskId ? selectedTaskTitle : null),
+    );
+  };
 
   if (!isSignedIn || !user) {
     return null;
@@ -176,6 +267,12 @@ export function FocusTimer() {
         </div>
       ) : null}
 
+      {schemaWarning ? (
+        <div role="status" className={styles.warningBanner}>
+          <span>{schemaWarning}</span>
+        </div>
+      ) : null}
+
       <div className={styles.contentLayout}>
         <div className={styles.mainColumn}>
           <Card variant="white" shadow="lg" padding="lg" className={styles.timerCard}>
@@ -197,21 +294,40 @@ export function FocusTimer() {
             ) : null}
 
             <div className={styles.controlsRow}>
-              <div className={styles.lengthWrap}>
-                <label htmlFor="session-length-select" className={styles.lengthLabel}>
-                  SESSION LENGTH
-                </label>
-                <SelectDropdown
-                  id="session-length-select"
-                  value={activeMinutes}
-                  options={availableLengths.map((len) => ({
-                    value: len,
-                    label: `${len} min`,
-                  }))}
-                  onChange={(nextMinutes) => setSessionLength(nextMinutes)}
-                  ariaLabel="Session length"
-                  size="md"
-                />
+              <div className={styles.selectorsGroup}>
+                <div className={styles.lengthWrap}>
+                  <label htmlFor="session-length-select" className={styles.lengthLabel}>
+                    SESSION LENGTH
+                  </label>
+                  <SelectDropdown
+                    id="session-length-select"
+                    value={activeMinutes}
+                    options={availableLengths.map((len) => ({
+                      value: len,
+                      label: `${len} min`,
+                    }))}
+                    onChange={(nextMinutes) => setSessionLength(nextMinutes)}
+                    ariaLabel="Session length"
+                    size="md"
+                  />
+                </div>
+
+                {mode === "focus" ? (
+                  <div className={styles.taskSelectWrap}>
+                    <label htmlFor="focus-task-select" className={styles.lengthLabel}>
+                      TASK
+                    </label>
+                    <SelectDropdown
+                      id="focus-task-select"
+                      value={effectiveSelectedTaskId}
+                      options={taskOptions}
+                      onChange={handleTaskChange}
+                      ariaLabel="Assign task for this focus session"
+                      size="md"
+                      className={styles.taskDropdown}
+                    />
+                  </div>
+                ) : null}
               </div>
 
               <div className={styles.actionButtons}>
@@ -305,12 +421,19 @@ export function FocusTimer() {
                     <ul className={styles.historyList}>
                       {group.items.map((session) => (
                         <li key={session.id} className={styles.historyItem}>
-                          <span className={styles.historyTimeRange}>
-                            {formatSessionTimeRange(
-                              session.completedAt,
-                              session.durationMinutes,
-                            )}
-                          </span>
+                          <div className={styles.historyMeta}>
+                            <span className={styles.historyTimeRange}>
+                              {formatSessionTimeRange(
+                                session.completedAt,
+                                session.durationMinutes,
+                              )}
+                            </span>
+                            {session.taskTitle ? (
+                              <span className={styles.historyTask}>
+                                {session.taskTitle}
+                              </span>
+                            ) : null}
+                          </div>
                           <span className={styles.historyDuration}>
                             {session.durationMinutes} min focus
                           </span>

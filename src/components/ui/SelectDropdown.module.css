@@ -45,6 +45,9 @@
 }
 
 .triggerLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -84,6 +87,12 @@
   gap: var(--space-3);
   white-space: nowrap;
   cursor: pointer;
+}
+
+.option > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menu li:last-child .option {

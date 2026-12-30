@@ -6,6 +6,7 @@ import type {
   FocusSession,
   NoteColor,
   Subtask,
+  TaskHeading,
   TodayTask,
 } from "@/lib/types";
 
@@ -291,38 +292,123 @@ export async function deleteUserEvent(
   if (error) throw error;
 }
 
+function isMissingTaskColumnsError(error: {
+  code?: string;
+  message?: string;
+} | null): boolean {
+  if (!error) return false;
+  if (error.code === "42703" || error.code === "PGRST204") return true;
+  const msg = (error.message ?? "").toLowerCase();
+  return msg.includes("task_id") || msg.includes("task_title");
+}
+
+/** Loads only todo card headings (no subtasks, no auto-seed) for the Timer task picker. */
+export async function fetchUserTaskHeadings(
+  supabase: Client,
+  userId: string,
+): Promise<TaskHeading[]> {
+  const { data, error } = await supabase
+    .from("tasks")
+    .select("id, title")
+    .eq("user_id", userId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+
+  return (data ?? [])
+    .map((row) => ({ id: row.id, title: row.title.trim() }))
+    .filter((row) => row.title.length > 0);
+}
+
 /** Focus session queries & mutations */
 export async function fetchUserFocusSessions(
   supabase: Client,
   userId: string,
-): Promise<FocusSession[]> {
+): Promise<{ sessions: FocusSession[]; missingTaskColumns: boolean }> {
   const { data, error } = await supabase
     .from("focus_sessions")
-    .select("id, session_date, duration_minutes, completed_at")
+    .select("id, session_date, duration_minutes, completed_at, task_id, task_title")
     .eq("user_id", userId)
     .order("completed_at", { ascending: false });
 
-  if (error) throw error;
+  if (error) {
+    if (!isMissingTaskColumnsError(error)) throw error;
+    const { data: legacyData, error: legacyError } = await supabase
+      .from("focus_sessions")
+      .select("id, session_date, duration_minutes, completed_at")
+      .eq("user_id", userId)
+      .order("completed_at", { ascending: false });
+    if (legacyError) throw legacyError;
+    return {
+      sessions: (legacyData ?? []).map((row) => ({
+        id: row.id,
+        date: row.session_date,
+        durationMinutes: row.duration_minutes,
+        completedAt: row.completed_at,
+        taskId: null,
+        taskTitle: null,
+      })),
+      missingTaskColumns: true,
+    };
+  }
 
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    date: row.session_date,
-    durationMinutes: row.duration_minutes,
-    completedAt: row.completed_at,
-  }));
+  return {
+    sessions: (data ?? []).map((row) => ({
+      id: row.id,
+      date: row.session_date,
+      durationMinutes: row.duration_minutes,
+      completedAt: row.completed_at,
+      taskId: row.task_id ?? null,
+      taskTitle: row.task_title ?? null,
+    })),
+    missingTaskColumns: false,
+  };
 }
 
 export async function insertUserFocusSession(
   supabase: Client,
   userId: string,
   session: FocusSession,
-): Promise<void> {
+): Promise<{ missingTaskColumns: boolean }> {
   const { error } = await supabase.from("focus_sessions").insert({
     id: session.id,
     user_id: userId,
     session_date: session.date,
     duration_minutes: session.durationMinutes,
     completed_at: session.completedAt,
+    task_id: session.taskId ?? null,
+    task_title: session.taskTitle ?? null,
   });
-  if (error) throw error;
+
+  if (error) {
+    if (isMissingTaskColumnsError(error)) {
+      const { error: legacyError } = await supabase.from("focus_sessions").insert({
+        id: session.id,
+        user_id: userId,
+        session_date: session.date,
+        duration_minutes: session.durationMinutes,
+        completed_at: session.completedAt,
+      });
+      if (legacyError) throw legacyError;
+      return { missingTaskColumns: true };
+    }
+    // If the assigned task was deleted before the session finished, keep the title snapshot.
+    if (session.taskId && (error.code === "23503" || error.code === "42501")) {
+      const { error: detachedError } = await supabase.from("focus_sessions").insert({
+        id: session.id,
+        user_id: userId,
+        session_date: session.date,
+        duration_minutes: session.durationMinutes,
+        completed_at: session.completedAt,
+        task_id: null,
+        task_title: session.taskTitle ?? null,
+      });
+      if (detachedError) throw detachedError;
+      return { missingTaskColumns: false };
+    }
+    throw error;
+  }
+
+  return { missingTaskColumns: false };
 }

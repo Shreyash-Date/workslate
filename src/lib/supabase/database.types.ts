@@ -145,6 +145,8 @@ export interface Database {
           session_date: string;
           duration_minutes: number;
           completed_at: string;
+          task_id: string | null;
+          task_title: string | null;
           created_at: string;
         };
         Insert: {
@@ -153,6 +155,8 @@ export interface Database {
           session_date: string;
           duration_minutes: number;
           completed_at?: string;
+          task_id?: string | null;
+          task_title?: string | null;
           created_at?: string;
         };
         Update: {
@@ -161,6 +165,8 @@ export interface Database {
           session_date?: string;
           duration_minutes?: number;
           completed_at?: string;
+          task_id?: string | null;
+          task_title?: string | null;
           created_at?: string;
         };
         Relationships: [];

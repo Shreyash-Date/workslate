@@ -93,6 +93,15 @@
   cursor: pointer;
 }
 
+.warningBanner {
+  padding: var(--space-3);
+  background-color: var(--color-orange);
+  border: var(--border-strong);
+  box-shadow: var(--shadow-black-sm);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
 .timerCard {
   display: flex;
   flex-direction: column;
@@ -130,10 +139,36 @@
   margin-top: var(--space-2);
 }
 
+.selectorsGroup {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .lengthWrap {
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
+}
+
+.taskSelectWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.taskDropdown {
+  width: 12.5rem;
+  max-width: calc(100vw - 4.5rem);
+}
+
+.taskDropdown ul {
+  max-width: min(20rem, calc(100vw - 3.5rem));
 }
 
 .lengthLabel {
@@ -272,12 +307,29 @@
   border-bottom: none;
 }
 
+.historyMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
 .historyTimeRange {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
+.historyTask {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .historyDuration {
+  flex-shrink: 0;
   padding: 0.15rem 0.5rem;
   background-color: var(--color-yellow);
   border: 2px solid var(--color-black);

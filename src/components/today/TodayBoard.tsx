@@ -39,6 +39,11 @@ function getNoteTiltDeg(taskId: string): number {
   return NOTE_TILT_ANGLES[(hash >>> 0) % NOTE_TILT_ANGLES.length];
 }
 
+function getPreviousSortOrder(items: ReadonlyArray<{ sortOrder?: number }>): number {
+  if (items.length === 0) return 0;
+  return Math.min(...items.map((item, idx) => item.sortOrder ?? idx)) - 1;
+}
+
 function getNextSortOrder(items: ReadonlyArray<{ sortOrder?: number }>): number {
   if (items.length === 0) return 0;
   return Math.max(...items.map((item, idx) => item.sortOrder ?? idx)) + 1;
@@ -62,10 +67,20 @@ export function TodayBoard() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [tickDate, setTickDate] = useState<Date | null>(null);
   const [newSubtaskDrafts, setNewSubtaskDrafts] = useState<Record<string, string>>({});
+  const [newlyAddedTaskId, setNewlyAddedTaskId] = useState<string | null>(null);
 
   const pendingDebouncedRef = useRef<Map<string, PendingDebouncedWrite>>(new Map());
   const taskWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const confirmedTasksRef = useRef<TodayTask[]>([]);
+  const stickAnimTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (stickAnimTimerRef.current !== null) {
+        window.clearTimeout(stickAnimTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -262,7 +277,7 @@ export function TodayBoard() {
 
   const handleAddTask = () => {
     const nextColor = NOTE_COLORS[tasks.length % NOTE_COLORS.length];
-    const nextOrder = getNextSortOrder(tasks);
+    const nextOrder = getPreviousSortOrder(tasks);
     const newTask: TodayTask = {
       id: crypto.randomUUID(),
       title: "New study task",
@@ -272,8 +287,16 @@ export function TodayBoard() {
       sortOrder: nextOrder,
       subtasks: [],
     };
-    const optimisticSnapshot = [...tasks, newTask];
+    const optimisticSnapshot = [newTask, ...tasks];
     setTasks(() => optimisticSnapshot);
+    setNewlyAddedTaskId(newTask.id);
+    if (stickAnimTimerRef.current !== null) {
+      window.clearTimeout(stickAnimTimerRef.current);
+    }
+    stickAnimTimerRef.current = window.setTimeout(() => {
+      setNewlyAddedTaskId((curr) => (curr === newTask.id ? null : curr));
+      stickAnimTimerRef.current = null;
+    }, 360);
     setSyncError(null);
 
     if (isSignedIn && user) {
@@ -282,7 +305,7 @@ export function TodayBoard() {
         enqueueTaskWrite(
           newTask.id,
           () => insertUserTask(supabase, user.id, newTask, nextOrder),
-          () => [...confirmedTasksRef.current, newTask],
+          () => [newTask, ...confirmedTasksRef.current],
           "Failed to save new task.",
         );
       }
@@ -675,12 +698,13 @@ export function TodayBoard() {
                     : "";
 
               const tiltDeg = getNoteTiltDeg(task.id);
+              const isNewlyAdded = task.id === newlyAddedTaskId;
 
               return (
                 <article
                   key={task.id}
                   style={{ "--note-rotate": `${tiltDeg}deg` } as CSSProperties}
-                  className={`${styles.noteCard} ${styles[`note-${task.color}`]} ${staggerClass} ${task.completed ? styles.noteCompleted : ""}`}
+                  className={`${styles.noteCard} ${styles[`note-${task.color}`]} ${staggerClass} ${task.completed ? styles.noteCompleted : ""} ${isNewlyAdded ? styles.noteStickIn : ""}`}
                   aria-label={`Task: ${task.title || "Untitled task"}`}
                 >
                   <div className={styles.notePin} aria-hidden="true" />

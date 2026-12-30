@@ -34,6 +34,11 @@ export interface CalendarEvent {
 
 export type TimerMode = "focus" | "break";
 
+export interface TaskHeading {
+  id: string;
+  title: string;
+}
+
 export interface FocusSession {
   id: string;
   /** Local date key in YYYY-MM-DD format. */
@@ -41,4 +46,8 @@ export interface FocusSession {
   durationMinutes: number;
   /** ISO timestamp when session completed. */
   completedAt: string;
+  /** Optional assigned todo task ID (null if unassigned or deleted). */
+  taskId?: string | null;
+  /** Snapshot of the assigned todo task heading when the session ran. */
+  taskTitle?: string | null;
 }

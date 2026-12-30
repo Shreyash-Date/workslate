@@ -32,6 +32,8 @@ interface PersistedTimerState {
   remainingSeconds: number;
   endTimestamp: number | null;
   pendingSessionId: string | null;
+  selectedTaskId: string | null;
+  selectedTaskTitle: string | null;
 }
 
 const DEFAULT_TIMER_STATE: PersistedTimerState = {
@@ -42,6 +44,8 @@ const DEFAULT_TIMER_STATE: PersistedTimerState = {
   remainingSeconds: 25 * 60,
   endTimestamp: null,
   pendingSessionId: null,
+  selectedTaskId: null,
+  selectedTaskTitle: null,
 };
 
 function getTimerStorageKey(userId: string): string {
@@ -75,6 +79,10 @@ function readPersistedTimer(userId: string): PersistedTimerState {
       typeof parsed.endTimestamp === "number" ? parsed.endTimestamp : null;
     const pendingSessionId =
       typeof parsed.pendingSessionId === "string" ? parsed.pendingSessionId : null;
+    const selectedTaskId =
+      typeof parsed.selectedTaskId === "string" ? parsed.selectedTaskId : null;
+    const selectedTaskTitle =
+      typeof parsed.selectedTaskTitle === "string" ? parsed.selectedTaskTitle : null;
 
     return {
       mode,
@@ -84,6 +92,8 @@ function readPersistedTimer(userId: string): PersistedTimerState {
       remainingSeconds,
       endTimestamp,
       pendingSessionId,
+      selectedTaskId,
+      selectedTaskTitle,
     };
   } catch {
     return DEFAULT_TIMER_STATE;
@@ -105,12 +115,16 @@ interface TimerContextValue {
   breakMinutes: number;
   remainingSeconds: number;
   status: "idle" | "running" | "paused";
+  selectedTaskId: string | null;
+  selectedTaskTitle: string | null;
   completionBanner: string | null;
   sessions: FocusSession[];
   isLoadingSessions: boolean;
   syncError: TimerSyncError | null;
+  schemaWarning: string | null;
   setMode: (nextMode: TimerMode) => void;
   setSessionLength: (minutes: number) => void;
+  setSelectedTask: (taskId: string | null, taskTitle: string | null) => void;
   start: () => void;
   pause: () => void;
   resume: () => void;
@@ -134,6 +148,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   const [sessions, setSessions] = useState<FocusSession[]>([]);
   const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<TimerSyncError | null>(null);
+  const [schemaWarning, setSchemaWarning] = useState<string | null>(null);
 
   const completedGuardIdRef = useRef<string | null>(null);
 
@@ -143,19 +158,26 @@ export function TimerProvider({ children }: { children: ReactNode }) {
       const supabase = createSupabaseBrowserClient();
       if (!supabase) return;
 
+      const taskSuffix = logged.taskTitle ? ` on "${logged.taskTitle}"` : "";
+
       setSessions((prev) => [
         logged,
         ...prev.filter((s) => s.id !== logged.id),
       ]);
       setSyncError(null);
       setCompletionBanner(
-        `Focus session complete — saving ${logged.durationMinutes} min...`,
+        `Focus session complete — saving ${logged.durationMinutes} min${taskSuffix}...`,
       );
 
       void insertUserFocusSession(supabase, user.id, logged)
-        .then(() => {
+        .then(({ missingTaskColumns }) => {
+          if (missingTaskColumns) {
+            setSchemaWarning(
+              "Run the latest Supabase migration (20261230000001_focus_session_task.sql) to persist assigned task names in session history.",
+            );
+          }
           setCompletionBanner(
-            `Focus session complete — logged ${logged.durationMinutes} min.`,
+            `Focus session complete — logged ${logged.durationMinutes} min${taskSuffix}.`,
           );
         })
         .catch((err) => {
@@ -183,11 +205,16 @@ export function TimerProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     fetchUserFocusSessions(supabase, user.id)
-      .then((rows) => {
+      .then(({ sessions: rows, missingTaskColumns }) => {
         if (cancelled) return;
         setSessions(rows);
         setLoadedSessionKey(currentSessionKey);
         setSyncError(null);
+        setSchemaWarning(
+          missingTaskColumns
+            ? "Run the latest Supabase migration (20261230000001_focus_session_task.sql) to persist assigned task names in session history."
+            : null,
+        );
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -238,6 +265,8 @@ export function TimerProvider({ children }: { children: ReactNode }) {
               date: getLocalDateKey(finishedAt),
               durationMinutes: restored.focusMinutes,
               completedAt: finishedAt.toISOString(),
+              taskId: restored.selectedTaskId,
+              taskTitle: restored.selectedTaskTitle,
             });
           } else if (restored.mode === "break") {
             setCompletionBanner(
@@ -293,6 +322,8 @@ export function TimerProvider({ children }: { children: ReactNode }) {
             date: getLocalDateKey(finishedAt),
             durationMinutes: timer.focusMinutes,
             completedAt: finishedAt.toISOString(),
+            taskId: timer.selectedTaskId,
+            taskTitle: timer.selectedTaskTitle,
           });
         } else {
           setCompletionBanner("Break complete — ready for your next focus block.");
@@ -355,6 +386,17 @@ export function TimerProvider({ children }: { children: ReactNode }) {
         endTimestamp: null,
         pendingSessionId: null,
         remainingSeconds: minutes * 60,
+      }));
+    },
+    [commitTimer],
+  );
+
+  const setSelectedTask = useCallback(
+    (taskId: string | null, taskTitle: string | null) => {
+      commitTimer((prev) => ({
+        ...prev,
+        selectedTaskId: taskId,
+        selectedTaskTitle: taskTitle,
       }));
     },
     [commitTimer],
@@ -442,12 +484,16 @@ export function TimerProvider({ children }: { children: ReactNode }) {
         breakMinutes: timer.breakMinutes,
         remainingSeconds: timer.remainingSeconds,
         status: timer.status,
+        selectedTaskId: timer.selectedTaskId,
+        selectedTaskTitle: timer.selectedTaskTitle,
         completionBanner,
         sessions,
         isLoadingSessions,
         syncError,
+        schemaWarning,
         setMode,
         setSessionLength,
+        setSelectedTask,
         start,
         pause,
         resume,

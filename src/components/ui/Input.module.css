@@ -11,6 +11,13 @@
   color: var(--color-ink);
 }
 
+.inputRow {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+
 .input {
   width: 100%;
   min-height: 2.75rem;
@@ -20,6 +27,15 @@
   border: var(--border-strong);
   border-radius: var(--radius-none);
   font-size: 0.9375rem;
+}
+
+.input:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+.inputWithAdornment {
+  padding-right: 2.85rem;
 }
 
 .input::placeholder {
